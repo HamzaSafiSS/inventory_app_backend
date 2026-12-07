@@ -1,6 +1,5 @@
 package com.company.inventory.common.web;
 
-import com.company.inventory.common.api.ApiResponse;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
@@ -22,13 +21,13 @@ class CorrelationIdFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         AtomicReference<String> mdcInsideChain = new AtomicReference<>();
-        FilterChain chain = (req, res) -> mdcInsideChain.set(MDC.get(ApiResponse.CORRELATION_ID_MDC_KEY));
+        FilterChain chain = (req, res) -> mdcInsideChain.set(MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY));
 
         filter.doFilter(request, response, chain);
 
         assertThat(mdcInsideChain.get()).isEqualTo("req-trace_01");
         assertThat(response.getHeader(CorrelationIdFilter.CORRELATION_ID_HEADER)).isEqualTo("req-trace_01");
-        assertThat(MDC.get(ApiResponse.CORRELATION_ID_MDC_KEY)).isNull();
+        assertThat(MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY)).isNull();
     }
 
     @Test
@@ -41,7 +40,7 @@ class CorrelationIdFilterTest {
 
         String generated = response.getHeader(CorrelationIdFilter.CORRELATION_ID_HEADER);
         assertThat(generated).isNotBlank().doesNotContain("\n").hasSize(36);
-        assertThat(MDC.get(ApiResponse.CORRELATION_ID_MDC_KEY)).isNull();
+        assertThat(MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY)).isNull();
     }
 }
 

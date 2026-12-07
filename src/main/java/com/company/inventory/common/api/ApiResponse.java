@@ -1,34 +1,38 @@
 package com.company.inventory.common.api;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import org.slf4j.MDC;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
- * Consistent JSON envelope for all REST API responses under /api/v1.
+ * Standard JSON response envelope for all REST API endpoints under {@code /api/v1},
+ * conforming to Phase 2.5 Section 5.1–5.3.
  */
-@JsonInclude(JsonInclude.Include.NON_NULL)
 public record ApiResponse<T>(
         boolean success,
         String message,
-        T data,
-        ApiError error,
         Instant timestamp,
-        String correlationId
+        @JsonInclude(JsonInclude.Include.ALWAYS) T data,
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<ApiErrorDetail> errors
 ) {
-    public static final String CORRELATION_ID_MDC_KEY = "correlationId";
-
     public static <T> ApiResponse<T> ok(T data) {
         return ok("Success", data);
     }
 
     public static <T> ApiResponse<T> ok(String message, T data) {
-        return new ApiResponse<>(true, message, data, null, Instant.now(), MDC.get(CORRELATION_ID_MDC_KEY));
+        return new ApiResponse<>(true, message, Instant.now(), data, null);
     }
 
-    public static <T> ApiResponse<T> error(ApiError error) {
-        return new ApiResponse<>(false, error.message(), null, error, Instant.now(), MDC.get(CORRELATION_ID_MDC_KEY));
+    public static <T> ApiResponse<T> error(String message, List<ApiErrorDetail> errors) {
+        return new ApiResponse<>(false, message, Instant.now(), null, errors);
+    }
+
+    public static <T> ApiResponse<T> error(String code, String message) {
+        return error(message, List.of(ApiErrorDetail.of(code, message)));
+    }
+
+    public static <T> ApiResponse<T> degraded(String message, T data, List<ApiErrorDetail> errors) {
+        return new ApiResponse<>(false, message, Instant.now(), data, errors);
     }
 }
-

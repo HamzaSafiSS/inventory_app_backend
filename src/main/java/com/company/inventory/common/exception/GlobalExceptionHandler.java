@@ -1,27 +1,35 @@
 package com.company.inventory.common.exception;
 
-import com.company.inventory.common.api.ApiError;
+import com.company.inventory.common.api.ApiErrorDetail;
 import com.company.inventory.common.api.ApiResponse;
-import com.company.inventory.common.api.FieldValidationError;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
 
 /**
- * Centralized REST exception handler converting exceptions into consistent {@link ApiResponse} payloads.
+ * Centralized REST exception handler converting exceptions into Phase 2.5 Section 5.3
+ * {@link ApiResponse} error envelopes without exposing internal stack traces or database details.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -35,104 +43,110 @@ public class GlobalExceptionHandler {
     ) {
         HttpStatus status = ex.getStatus();
         log.warn("Application error [{}] at {}: {}", ex.getErrorCode(), request.getRequestURI(), ex.getMessage());
-        ApiError error = ApiError.of(ex.getErrorCode(), ex.getMessage(), status.value(), request.getRequestURI());
-        return ResponseEntity.status(status).body(ApiResponse.error(error));
+        return ResponseEntity.status(status)
+                .body(ApiResponse.error(ex.getErrorCode(), ex.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodArgumentNotValid(
-            MethodArgumentNotValidException ex,
-            HttpServletRequest request
+            MethodArgumentNotValidException ex
     ) {
-        List<FieldValidationError> fieldErrors = ex.getBindingResult()
+        List<ApiErrorDetail> errors = ex.getBindingResult()
                 .getFieldErrors()
                 .stream()
-                .map(this::toFieldValidationError)
+                .map(this::toFieldErrorDetail)
                 .toList();
 
-        ApiError error = ApiError.validation(
-                "Request validation failed",
-                HttpStatus.BAD_REQUEST.value(),
-                request.getRequestURI(),
-                fieldErrors
-        );
-        return ResponseEntity.badRequest().body(ApiResponse.error(error));
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.error("Validation failed", errors));
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(
-            ConstraintViolationException ex,
-            HttpServletRequest request
+            ConstraintViolationException ex
     ) {
-        List<FieldValidationError> fieldErrors = ex.getConstraintViolations()
+        List<ApiErrorDetail> errors = ex.getConstraintViolations()
                 .stream()
-                .map(v -> new FieldValidationError(v.getPropertyPath().toString(), v.getMessage()))
+                .map(v -> ApiErrorDetail.field(v.getPropertyPath().toString(), v.getMessage()))
                 .toList();
 
-        ApiError error = ApiError.validation(
-                "Constraint validation failed",
-                HttpStatus.BAD_REQUEST.value(),
-                request.getRequestURI(),
-                fieldErrors
-        );
-        return ResponseEntity.badRequest().body(ApiResponse.error(error));
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.error("Validation failed", errors));
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ApiResponse<Void>> handleUnreadableMessage(
-            HttpMessageNotReadableException ex,
+    @ExceptionHandler({
+            HttpMessageNotReadableException.class,
+            MethodArgumentTypeMismatchException.class,
+            MissingServletRequestParameterException.class,
+            MissingRequestHeaderException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleBadRequestFormat(
+            Exception ex,
             HttpServletRequest request
     ) {
-        log.debug("Unreadable HTTP message at {}: {}", request.getRequestURI(), ex.getMessage());
-        ApiError error = ApiError.of(
-                "MALFORMED_REQUEST",
-                "Request body is missing or contains invalid JSON",
-                HttpStatus.BAD_REQUEST.value(),
-                request.getRequestURI()
-        );
-        return ResponseEntity.badRequest().body(ApiResponse.error(error));
+        log.debug("Invalid request input at {}: {}", request.getRequestURI(), ex.getMessage());
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.error("INVALID_REQUEST", "Invalid request syntax or parameter format"));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex
+    ) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .body(ApiResponse.error("METHOD_NOT_ALLOWED", "HTTP method is not supported for this endpoint"));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex
+    ) {
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(ApiResponse.error("UNSUPPORTED_MEDIA_TYPE", "Unsupported Content-Type header"));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
-    public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(
-            NoResourceFoundException ex,
+    public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(NoResourceFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ApiResponse.error("ENDPOINT_NOT_FOUND", "Requested endpoint was not found"));
+    }
+
+    @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<ApiResponse<Void>> handleOptimisticLock(
+            Exception ex,
             HttpServletRequest request
     ) {
-        ApiError error = ApiError.of(
-                "ENDPOINT_NOT_FOUND",
-                "Requested endpoint was not found",
-                HttpStatus.NOT_FOUND.value(),
-                request.getRequestURI()
-        );
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error(error));
+        log.warn("Optimistic lock conflict at {}: {}", request.getRequestURI(), ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.error(
+                        "OPTIMISTIC_LOCK_CONFLICT",
+                        "The record was modified by another request. Please refresh and retry."
+                ));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex,
+            HttpServletRequest request
+    ) {
+        log.warn("Data integrity violation at {}", request.getRequestURI(), ex);
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.error(
+                        "DATA_INTEGRITY_CONFLICT",
+                        "The operation violated a data integrity constraint."
+                ));
     }
 
     @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<ApiResponse<Void>> handleAuthenticationException(
-            AuthenticationException ex,
-            HttpServletRequest request
-    ) {
-        ApiError error = ApiError.of(
-                "UNAUTHORIZED",
-                "Authentication is required to access this resource",
-                HttpStatus.UNAUTHORIZED.value(),
-                request.getRequestURI()
-        );
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error(error));
+    public ResponseEntity<ApiResponse<Void>> handleAuthenticationException(AuthenticationException ex) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ApiResponse.error("UNAUTHORIZED", "Authentication is required to access this resource"));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<ApiResponse<Void>> handleAccessDeniedException(
-            AccessDeniedException ex,
-            HttpServletRequest request
-    ) {
-        ApiError error = ApiError.of(
-                "FORBIDDEN",
-                "You do not have permission to perform this operation",
-                HttpStatus.FORBIDDEN.value(),
-                request.getRequestURI()
-        );
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(error));
+    public ResponseEntity<ApiResponse<Void>> handleAccessDeniedException(AccessDeniedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.error("FORBIDDEN", "You do not have permission to perform this operation"));
     }
 
     @ExceptionHandler(Exception.class)
@@ -141,20 +155,14 @@ public class GlobalExceptionHandler {
             HttpServletRequest request
     ) {
         log.error("Unhandled exception at {}", request.getRequestURI(), ex);
-        ApiError error = ApiError.of(
-                "INTERNAL_SERVER_ERROR",
-                "An unexpected internal error occurred",
-                HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                request.getRequestURI()
-        );
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ApiResponse.error(error));
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResponse.error("INTERNAL_SERVER_ERROR", "An unexpected internal error occurred"));
     }
 
-    private FieldValidationError toFieldValidationError(FieldError fieldError) {
+    private ApiErrorDetail toFieldErrorDetail(FieldError fieldError) {
         String message = fieldError.getDefaultMessage() != null
                 ? fieldError.getDefaultMessage()
                 : "Invalid value";
-        return new FieldValidationError(fieldError.getField(), message);
+        return ApiErrorDetail.field(fieldError.getField(), message);
     }
 }
-

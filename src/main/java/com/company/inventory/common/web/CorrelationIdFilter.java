@@ -1,6 +1,5 @@
 package com.company.inventory.common.web;
 
-import com.company.inventory.common.api.ApiResponse;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,7 +22,8 @@ import java.util.regex.Pattern;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class CorrelationIdFilter extends OncePerRequestFilter {
 
-    public static final String CORRELATION_ID_HEADER = "X-Correlation-Id";
+    public static final String CORRELATION_ID_HEADER = HttpHeaderConstants.CORRELATION_ID_HEADER;
+    public static final String CORRELATION_ID_MDC_KEY = "correlationId";
     private static final Pattern SAFE_CORRELATION_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     @Override
@@ -37,12 +37,12 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
                 ? incoming
                 : UUID.randomUUID().toString();
 
-        MDC.put(ApiResponse.CORRELATION_ID_MDC_KEY, correlationId);
+        MDC.put(CORRELATION_ID_MDC_KEY, correlationId);
         response.setHeader(CORRELATION_ID_HEADER, correlationId);
         try {
             filterChain.doFilter(request, response);
         } finally {
-            MDC.remove(ApiResponse.CORRELATION_ID_MDC_KEY);
+            MDC.remove(CORRELATION_ID_MDC_KEY);
         }
     }
 
@@ -50,4 +50,3 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         return candidate != null && SAFE_CORRELATION_ID.matcher(candidate).matches();
     }
 }
-

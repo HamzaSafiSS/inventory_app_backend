@@ -1,44 +1,61 @@
 package com.company.inventory.common.api;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.MDC;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ApiResponseTest {
 
-    @AfterEach
-    void clearMdc() {
-        MDC.clear();
-    }
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     @Test
-    void okResponseIncludesDataAndCorrelationId() {
-        MDC.put(ApiResponse.CORRELATION_ID_MDC_KEY, "corr-123");
-
+    void okResponseConformsToPhase25SuccessEnvelope() throws Exception {
         ApiResponse<String> response = ApiResponse.ok("Loaded", "payload");
+        String json = jsonMapper.writeValueAsString(response);
+        JsonNode tree = jsonMapper.readTree(json);
 
-        assertThat(response.success()).isTrue();
-        assertThat(response.message()).isEqualTo("Loaded");
-        assertThat(response.data()).isEqualTo("payload");
-        assertThat(response.error()).isNull();
-        assertThat(response.correlationId()).isEqualTo("corr-123");
-        assertThat(response.timestamp()).isNotNull();
+        assertThat(tree.get("success").asBoolean()).isTrue();
+        assertThat(tree.get("message").asString()).isEqualTo("Loaded");
+        assertThat(tree.get("timestamp").asString()).isNotBlank();
+        assertThat(tree.get("data").asString()).isEqualTo("payload");
+        assertThat(tree.has("errors")).isFalse();
     }
 
     @Test
-    void errorResponseIncludesErrorAndNoData() {
-        MDC.put(ApiResponse.CORRELATION_ID_MDC_KEY, "corr-err");
-        ApiError apiError = ApiError.of("NOT_FOUND", "Missing item", 404, "/api/v1/items/1");
+    void errorResponseIncludesExplicitNullDataAndErrorsArray() throws Exception {
+        ApiResponse<Void> response = ApiResponse.error(
+                "Validation failed",
+                List.of(ApiErrorDetail.field("sku", "SKU already exists"))
+        );
 
-        ApiResponse<Void> response = ApiResponse.error(apiError);
+        String json = jsonMapper.writeValueAsString(response);
+        JsonNode tree = jsonMapper.readTree(json);
 
-        assertThat(response.success()).isFalse();
-        assertThat(response.message()).isEqualTo("Missing item");
-        assertThat(response.data()).isNull();
-        assertThat(response.error()).isEqualTo(apiError);
-        assertThat(response.correlationId()).isEqualTo("corr-err");
+        assertThat(tree.get("success").asBoolean()).isFalse();
+        assertThat(tree.get("message").asString()).isEqualTo("Validation failed");
+        assertThat(tree.has("data")).isTrue();
+        assertThat(tree.get("data").isNull()).isTrue();
+        assertThat(tree.get("errors")).hasSize(1);
+        assertThat(tree.get("errors").get(0).get("field").asString()).isEqualTo("sku");
+        assertThat(tree.get("errors").get(0).get("message").asString()).isEqualTo("SKU already exists");
+        assertThat(tree.get("errors").get(0).has("code")).isFalse();
+    }
+
+    @Test
+    void pagedResponseMapsSpringPageFields() {
+        var page = new PageImpl<>(List.of("A", "B"), PageRequest.of(1, 2), 5);
+        PagedResponse<String> paged = PagedResponse.from(page);
+
+        assertThat(paged.items()).containsExactly("A", "B");
+        assertThat(paged.page()).isEqualTo(1);
+        assertThat(paged.size()).isEqualTo(2);
+        assertThat(paged.totalElements()).isEqualTo(5);
+        assertThat(paged.totalPages()).isEqualTo(3);
     }
 }
-

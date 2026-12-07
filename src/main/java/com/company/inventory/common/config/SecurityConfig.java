@@ -1,7 +1,8 @@
 package com.company.inventory.common.config;
 
-import com.company.inventory.common.api.ApiError;
+import com.company.inventory.common.api.ApiPaths;
 import com.company.inventory.common.api.ApiResponse;
+import com.company.inventory.common.web.HttpHeaderConstants;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,8 +23,10 @@ import java.io.IOException;
 import java.util.List;
 
 /**
- * Baseline deny-by-default Spring Security configuration for Phase 4.
- * Full authentication, JWT, refresh cookies, and RBAC are added in Phase 6.
+ * Deny-by-default Spring Security configuration establishing stateless sessions, CORS,
+ * JSON error responses, and separated route-group boundaries ({@code /api/v1/platform/**},
+ * {@code /api/v1/customer-portal/**}, and internal {@code /api/v1/**}).
+ * Full authentication, JWT, refresh cookies, and RBAC are implemented in Phase 6.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -51,21 +54,19 @@ public class SecurityConfig {
                                         response,
                                         HttpStatus.UNAUTHORIZED,
                                         "UNAUTHORIZED",
-                                        "Authentication is required to access this resource",
-                                        request.getRequestURI()
+                                        "Authentication is required to access this resource"
                                 ))
                         .accessDeniedHandler((request, response, accessDeniedException) ->
                                 writeErrorResponse(
                                         response,
                                         HttpStatus.FORBIDDEN,
                                         "FORBIDDEN",
-                                        "You do not have permission to perform this operation",
-                                        request.getRequestURI()
+                                        "You do not have permission to perform this operation"
                                 ))
                 )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(HttpMethod.GET,
-                            "/api/v1/health",
+                            ApiPaths.HEALTH,
                             "/actuator/health",
                             "/actuator/health/**",
                             "/actuator/info"
@@ -79,6 +80,9 @@ public class SecurityConfig {
                         ).permitAll();
                     }
 
+                    // Separate boundary matchers preparing Phase 6 principal isolation:
+                    auth.requestMatchers(ApiPaths.PLATFORM_BASE + "/**").authenticated();
+                    auth.requestMatchers(ApiPaths.CUSTOMER_PORTAL_BASE + "/**").authenticated();
                     auth.anyRequest().authenticated();
                 });
 
@@ -90,8 +94,17 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(appProperties.cors().allowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Correlation-Id", "X-Company-Id"));
-        config.setExposedHeaders(List.of("X-Correlation-Id"));
+        config.setAllowedHeaders(List.of(
+                "Authorization",
+                "Content-Type",
+                HttpHeaderConstants.CORRELATION_ID_HEADER,
+                HttpHeaderConstants.COMPANY_ID_HEADER,
+                HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER
+        ));
+        config.setExposedHeaders(List.of(
+                HttpHeaderConstants.CORRELATION_ID_HEADER,
+                HttpHeaderConstants.IDEMPOTENCY_REPLAYED_HEADER
+        ));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 
@@ -104,13 +117,10 @@ public class SecurityConfig {
             HttpServletResponse response,
             HttpStatus status,
             String code,
-            String message,
-            String path
+            String message
     ) throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        ApiError error = ApiError.of(code, message, status.value(), path);
-        objectMapper.writeValue(response.getWriter(), ApiResponse.error(error));
+        objectMapper.writeValue(response.getWriter(), ApiResponse.error(code, message));
     }
 }
-

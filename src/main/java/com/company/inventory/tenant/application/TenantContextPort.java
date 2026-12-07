@@ -25,6 +25,22 @@ public interface TenantContextPort {
     void clearTransactionTenantContext();
 
     /**
+     * Binds {@code app.current_user_id} locally to the active database transaction for RLS policies.
+     */
+    void applyTransactionUserContext(UUID userId);
+
+    /**
+     * Binds {@code app.current_customer_account_id} locally to the active database transaction for RLS policies.
+     */
+    void applyTransactionCustomerAccountContext(UUID customerAccountId);
+
+    /**
+     * Binds {@code app.rls_scope} locally to the active database transaction
+     * (e.g., {@code PLATFORM_ADMIN}, {@code AUTH_FLOW}, {@code INVITATION_ACCEPT}, {@code CUSTOMER_PORTAL}).
+     */
+    void applyTransactionRlsScope(String scope);
+
+    /**
      * Reads back the active transaction-local company ID from PostgreSQL {@code app_current_company_id()}.
      */
     Optional<UUID> readDatabaseCompanyContext();

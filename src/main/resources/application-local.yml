@@ -29,4 +29,9 @@ logging:
 app:
   open-api:
     enabled: ${OPENAPI_ENABLED:true}
+  security:
+    jwt:
+      secret: ${JWT_SECRET:local-dev-only-jwt-signing-secret-do-not-use-in-production-64-bytes!}
+    cookie:
+      secure: ${COOKIE_SECURE:false}
 

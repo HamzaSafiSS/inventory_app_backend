@@ -9,6 +9,7 @@ public final class HttpHeaderConstants {
     public static final String COMPANY_ID_HEADER = "X-Company-Id";
     public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     public static final String IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed";
+    public static final String CSRF_HEADER = "X-XSRF-TOKEN";
 
     /**
      * Request attribute holding a syntactically valid UUID parsed from {@code X-Company-Id}.

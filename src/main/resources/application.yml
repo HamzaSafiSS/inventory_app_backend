@@ -62,3 +62,35 @@ app:
     max-size: 100
   idempotency:
     ttl-hours: 24
+  security:
+    allow-internal-self-registration: false
+    jwt:
+      issuer: enterprise-inventory
+      secret: ${JWT_SECRET}
+      access-token-ttl-seconds: ${JWT_ACCESS_TOKEN_TTL_SECONDS:900}
+      refresh-token-ttl-seconds: ${JWT_REFRESH_TOKEN_TTL_SECONDS:604800}
+      clock-skew-seconds: 30
+    cookie:
+      internal-refresh-cookie-name: ei_refresh_token
+      portal-refresh-cookie-name: ei_portal_refresh_token
+      csrf-cookie-name: XSRF-TOKEN
+      csrf-header-name: X-XSRF-TOKEN
+      secure: ${COOKIE_SECURE:true}
+      same-site: ${COOKIE_SAME_SITE:Lax}
+    password:
+      min-length: 10
+      max-length: 128
+      bcrypt-strength: 12
+    lockout:
+      max-failed-attempts: 5
+      lockout-duration-minutes: 15
+      attempt-window-minutes: 15
+    rate-limit:
+      auth-requests-per-minute-per-ip: ${AUTH_RATE_LIMIT_PER_MIN:30}
+      recovery-requests-per-window: 5
+      recovery-window-minutes: 15
+    token-ttl:
+      password-reset-minutes: 30
+      account-activation-minutes: 1440
+      employee-invitation-minutes: 4320
+      super-admin-support-grant-minutes: 30

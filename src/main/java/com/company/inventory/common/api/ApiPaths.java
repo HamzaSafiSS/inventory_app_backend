@@ -9,6 +9,15 @@ public final class ApiPaths {
     public static final String HEALTH = BASE_V1 + "/health";
     public static final String AUTH_BASE = BASE_V1 + "/auth";
     public static final String ME_BASE = BASE_V1 + "/me";
+    public static final String MEMBERSHIPS_BASE = BASE_V1 + "/memberships";
+    public static final String USERS_BASE = BASE_V1 + "/users";
+    public static final String ROLES_BASE = BASE_V1 + "/roles";
+    public static final String PERMISSIONS_BASE = BASE_V1 + "/permissions";
+    public static final String EMPLOYEES_BASE = BASE_V1 + "/employees";
+    public static final String BRANCHES_BASE = BASE_V1 + "/branches";
+    public static final String WAREHOUSES_BASE = BASE_V1 + "/warehouses";
+    public static final String LOCATIONS_BASE = BASE_V1 + "/locations";
+    public static final String AUDIT_EVENTS_BASE = BASE_V1 + "/audit-events";
     public static final String PLATFORM_BASE = BASE_V1 + "/platform";
     public static final String CUSTOMER_PORTAL_BASE = BASE_V1 + "/customer-portal";
 

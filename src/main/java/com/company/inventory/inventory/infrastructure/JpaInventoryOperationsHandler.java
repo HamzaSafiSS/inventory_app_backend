@@ -20,6 +20,7 @@ import com.company.inventory.costing.application.CostingPort.FifoConsumptionResu
 import com.company.inventory.inventory.application.InventoryOperationsPort.AvailabilityView;
 import com.company.inventory.inventory.application.InventoryOperationsPort.DispatchStockCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.MovementView;
+import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveInspectedGoodsCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveStockCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationLineInput;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationView;
@@ -50,6 +51,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -105,6 +107,38 @@ class JpaInventoryOperationsHandler {
 
     @Transactional
     MovementView receiveStock(ReceiveStockCommand command) {
+        BigDecimal qty = MoneyConstants.normalizeStorageAmount(command.quantity());
+        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Receipt quantity must be greater than zero");
+        }
+        return receiveInspectedGoods(new ReceiveInspectedGoodsCommand(
+                command.companyId(),
+                command.warehouseId(),
+                command.productVariantId(),
+                qty,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                command.unitCost(),
+                command.currency(),
+                command.costSourceType(),
+                command.batchNumber(),
+                command.manufactureDate(),
+                command.expiryDate(),
+                command.serialNumbers(),
+                List.of(),
+                List.of(),
+                command.referenceType(),
+                command.referenceId(),
+                command.referenceCode(),
+                command.reason(),
+                command.actorUserId(),
+                command.actorType(),
+                command.ipAddress()
+        ));
+    }
+
+    @Transactional
+    MovementView receiveInspectedGoods(ReceiveInspectedGoodsCommand command) {
         UUID companyId = command.companyId();
         CompanyView company = companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
@@ -113,13 +147,39 @@ class JpaInventoryOperationsHandler {
         TrackingConfigurationSummary tracking = catalogLookupPort.requireTrackingConfiguration(
                 companyId, command.productVariantId());
 
-        BigDecimal qty = MoneyConstants.normalizeStorageAmount(command.quantity());
-        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessRuleException("INVALID_QUANTITY", "Receipt quantity must be greater than zero");
+        BigDecimal acceptedQty = nonNegativeOrZero(command.acceptedQuantity(), "acceptedQuantity");
+        BigDecimal damagedQty = nonNegativeOrZero(command.damagedQuantity(), "damagedQuantity");
+        BigDecimal quarantinedQty = nonNegativeOrZero(command.quarantinedQuantity(), "quarantinedQuantity");
+        BigDecimal totalQty = MoneyConstants.normalizeStorageAmount(acceptedQty.add(damagedQty).add(quarantinedQty));
+        if (totalQty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Total received stock quantity must be greater than zero");
+        }
+        if (command.unitCost() == null || command.unitCost().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException("INVALID_UNIT_COST", "Unit cost must be zero or greater");
         }
         String currency = resolveCurrency(command.currency(), company.defaultCurrency());
         helper.validateBatchAndExpiryInputs(tracking, command.batchNumber(), command.expiryDate(), true);
-        List<String> serials = helper.normalizeAndValidateSerials(tracking, qty, command.serialNumbers(), true);
+
+        List<String> acceptedSerials = acceptedQty.compareTo(BigDecimal.ZERO) > 0
+                ? helper.normalizeAndValidateSerials(tracking, acceptedQty, command.acceptedSerialNumbers(), true)
+                : validateNoUnexpectedSerials(tracking, command.acceptedSerialNumbers());
+        List<String> damagedSerials = damagedQty.compareTo(BigDecimal.ZERO) > 0
+                ? helper.normalizeAndValidateSerials(tracking, damagedQty, command.damagedSerialNumbers(), true)
+                : validateNoUnexpectedSerials(tracking, command.damagedSerialNumbers());
+        List<String> quarantinedSerials = quarantinedQty.compareTo(BigDecimal.ZERO) > 0
+                ? helper.normalizeAndValidateSerials(tracking, quarantinedQty, command.quarantinedSerialNumbers(), true)
+                : validateNoUnexpectedSerials(tracking, command.quarantinedSerialNumbers());
+
+        List<String> allSerials = new ArrayList<>(acceptedSerials.size() + damagedSerials.size() + quarantinedSerials.size());
+        allSerials.addAll(acceptedSerials);
+        allSerials.addAll(damagedSerials);
+        allSerials.addAll(quarantinedSerials);
+        if (new LinkedHashSet<>(allSerials).size() != allSerials.size()) {
+            throw new BusinessRuleException(
+                    "DUPLICATE_SERIAL_NUMBER",
+                    "Duplicate serial numbers across inspection buckets are not allowed"
+            );
+        }
 
         LocalDate today = helper.todayUtc();
         if (tracking.expiryTrackingEnabled() && command.expiryDate() != null && command.expiryDate().isBefore(today)) {
@@ -140,26 +200,28 @@ class JpaInventoryOperationsHandler {
                     command.batchNumber(),
                     command.manufactureDate(),
                     command.expiryDate(),
-                    qty,
+                    acceptedQty,
+                    damagedQty,
+                    quarantinedQty,
                     today
             );
         }
 
-        balance.increaseOnHand(qty);
+        balance.receiveInspected(acceptedQty, damagedQty, quarantinedQty);
         balanceRepository.save(balance);
 
         Instant now = Instant.now();
         String costSourceType = command.costSourceType() != null && !command.costSourceType().isBlank()
                 ? command.costSourceType()
                 : "GOODS_RECEIPT";
-        BigDecimal totalCost = MoneyConstants.normalizeStorageAmount(qty.multiply(command.unitCost()));
+        BigDecimal totalCost = MoneyConstants.normalizeStorageAmount(totalQty.multiply(command.unitCost()));
 
         InventoryMovementEntity movement = helper.recordMovement(
                 companyId,
                 command.warehouseId(),
                 command.productVariantId(),
                 MovementType.RECEIPT,
-                qty,
+                totalQty,
                 beforeOnHand,
                 balance.getOnHandQuantity(),
                 beforeReserved,
@@ -170,7 +232,7 @@ class JpaInventoryOperationsHandler {
                 batch != null ? batch.getId() : null,
                 batch != null ? batch.getBatchNumber() : helper.trimToNull(command.batchNumber()),
                 batch != null ? batch.getExpiryDate() : command.expiryDate(),
-                serials,
+                allSerials,
                 command.referenceType() != null ? command.referenceType() : costSourceType,
                 command.referenceId(),
                 helper.trimToNull(command.referenceCode()),
@@ -179,6 +241,62 @@ class JpaInventoryOperationsHandler {
                 command.actorType(),
                 now
         );
+
+        if (damagedQty.compareTo(BigDecimal.ZERO) > 0) {
+            helper.recordMovement(
+                    companyId,
+                    command.warehouseId(),
+                    command.productVariantId(),
+                    MovementType.MARK_DAMAGED,
+                    damagedQty,
+                    balance.getOnHandQuantity(),
+                    balance.getOnHandQuantity(),
+                    balance.getReservedQuantity(),
+                    balance.getReservedQuantity(),
+                    command.unitCost(),
+                    MoneyConstants.normalizeStorageAmount(damagedQty.multiply(command.unitCost())),
+                    currency,
+                    batch != null ? batch.getId() : null,
+                    batch != null ? batch.getBatchNumber() : helper.trimToNull(command.batchNumber()),
+                    batch != null ? batch.getExpiryDate() : command.expiryDate(),
+                    damagedSerials,
+                    command.referenceType() != null ? command.referenceType() : costSourceType,
+                    command.referenceId(),
+                    helper.trimToNull(command.referenceCode()),
+                    "Damaged quantity recorded during goods inspection",
+                    command.actorUserId(),
+                    command.actorType(),
+                    now
+            );
+        }
+
+        if (quarantinedQty.compareTo(BigDecimal.ZERO) > 0) {
+            helper.recordMovement(
+                    companyId,
+                    command.warehouseId(),
+                    command.productVariantId(),
+                    MovementType.MARK_QUARANTINED,
+                    quarantinedQty,
+                    balance.getOnHandQuantity(),
+                    balance.getOnHandQuantity(),
+                    balance.getReservedQuantity(),
+                    balance.getReservedQuantity(),
+                    command.unitCost(),
+                    MoneyConstants.normalizeStorageAmount(quarantinedQty.multiply(command.unitCost())),
+                    currency,
+                    batch != null ? batch.getId() : null,
+                    batch != null ? batch.getBatchNumber() : helper.trimToNull(command.batchNumber()),
+                    batch != null ? batch.getExpiryDate() : command.expiryDate(),
+                    quarantinedSerials,
+                    command.referenceType() != null ? command.referenceType() : costSourceType,
+                    command.referenceId(),
+                    helper.trimToNull(command.referenceCode()),
+                    "Quarantined quantity recorded during goods inspection",
+                    command.actorUserId(),
+                    command.actorType(),
+                    now
+            );
+        }
 
         CostLayerView layer = costingPort.createLayer(new CreateCostLayerCommand(
                 companyId,
@@ -193,30 +311,37 @@ class JpaInventoryOperationsHandler {
                 movement.getId(),
                 command.unitCost(),
                 currency,
-                qty,
+                totalQty,
                 now,
                 now
         ));
 
-        if (tracking.serialTrackingEnabled()) {
+        if (tracking.serialTrackingEnabled() && !allSerials.isEmpty()) {
             if (serialRepository.existsByCompanyIdAndProductVariantIdAndSerialNumberIn(
-                    companyId, command.productVariantId(), serials)) {
+                    companyId, command.productVariantId(), allSerials)) {
                 throw new ConflictException(
                         "DUPLICATE_SERIAL_NUMBER",
                         "One or more serial numbers already exist for this product variant"
                 );
             }
             UUID batchId = batch != null ? batch.getId() : null;
-            List<InventorySerialItemEntity> items = serials.stream()
-                    .map(sn -> new InventorySerialItemEntity(
-                            companyId,
-                            command.warehouseId(),
-                            command.productVariantId(),
-                            batchId,
-                            sn,
-                            layer.id()
-                    ))
-                    .toList();
+            List<InventorySerialItemEntity> items = new ArrayList<>(allSerials.size());
+            for (String sn : acceptedSerials) {
+                items.add(new InventorySerialItemEntity(
+                        companyId, command.warehouseId(), command.productVariantId(), batchId, sn, layer.id()));
+            }
+            for (String sn : damagedSerials) {
+                InventorySerialItemEntity s = new InventorySerialItemEntity(
+                        companyId, command.warehouseId(), command.productVariantId(), batchId, sn, layer.id());
+                s.markDamaged();
+                items.add(s);
+            }
+            for (String sn : quarantinedSerials) {
+                InventorySerialItemEntity s = new InventorySerialItemEntity(
+                        companyId, command.warehouseId(), command.productVariantId(), batchId, sn, layer.id());
+                s.markQuarantined();
+                items.add(s);
+            }
             serialRepository.saveAll(items);
         }
 
@@ -228,7 +353,10 @@ class JpaInventoryOperationsHandler {
                 Map.of(
                         "warehouseId", command.warehouseId(),
                         "productVariantId", command.productVariantId(),
-                        "quantity", qty,
+                        "acceptedQuantity", acceptedQty,
+                        "damagedQuantity", damagedQty,
+                        "quarantinedQuantity", quarantinedQty,
+                        "quantity", totalQty,
                         "movementId", movement.getId()
                 )
         ));
@@ -240,7 +368,13 @@ class JpaInventoryOperationsHandler {
                 "InventoryMovement",
                 movement.getId(),
                 null,
-                Map.of("warehouseId", command.warehouseId(), "variantId", command.productVariantId(), "quantity", qty),
+                Map.of(
+                        "warehouseId", command.warehouseId(),
+                        "variantId", command.productVariantId(),
+                        "acceptedQuantity", acceptedQty,
+                        "damagedQuantity", damagedQty,
+                        "quarantinedQuantity", quarantinedQty
+                ),
                 command.ipAddress()
         ));
         return helper.toMovementView(movement);
@@ -714,7 +848,9 @@ class JpaInventoryOperationsHandler {
             String rawBatchNumber,
             LocalDate manufactureDate,
             LocalDate expiryDate,
-            BigDecimal qty,
+            BigDecimal acceptedQty,
+            BigDecimal damagedQty,
+            BigDecimal quarantinedQty,
             LocalDate today
     ) {
         String batchNumber = rawBatchNumber.trim();
@@ -734,8 +870,32 @@ class JpaInventoryOperationsHandler {
             }
             batch.updateDatesIfMissing(manufactureDate, expiryDate);
         }
-        batch.increaseOnHand(qty, today);
+        batch.receiveInspected(acceptedQty, damagedQty, quarantinedQty, today);
         return batchRepository.save(batch);
+    }
+
+    private BigDecimal nonNegativeOrZero(BigDecimal raw, String fieldName) {
+        BigDecimal value = MoneyConstants.normalizeStorageAmount(raw != null ? raw : BigDecimal.ZERO);
+        if (value.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", fieldName + " must not be negative");
+        }
+        return value;
+    }
+
+    private List<String> validateNoUnexpectedSerials(TrackingConfigurationSummary tracking, List<String> rawSerials) {
+        if (rawSerials == null || rawSerials.stream().noneMatch(s -> s != null && !s.isBlank())) {
+            return List.of();
+        }
+        if (!tracking.serialTrackingEnabled()) {
+            throw new BusinessRuleException(
+                    "SERIAL_TRACKING_NOT_ENABLED",
+                    "Serial numbers are not enabled for product variant " + tracking.productVariantId()
+            );
+        }
+        throw new BusinessRuleException(
+                "SERIAL_COUNT_MISMATCH",
+                "Expected 0 serial numbers for empty inspection bucket"
+        );
     }
 
     private List<InventorySerialItemEntity> reserveSerialItems(

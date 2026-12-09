@@ -211,6 +211,30 @@ public class InventoryBatchEntity extends TenantScopedEntity {
         refreshStatus(today);
     }
 
+    public void receiveInspected(
+            BigDecimal acceptedQtyRaw,
+            BigDecimal damagedQtyRaw,
+            BigDecimal quarantinedQtyRaw,
+            LocalDate today
+    ) {
+        BigDecimal acceptedQty = norm(acceptedQtyRaw != null ? acceptedQtyRaw : BigDecimal.ZERO);
+        BigDecimal dmgQty = norm(damagedQtyRaw != null ? damagedQtyRaw : BigDecimal.ZERO);
+        BigDecimal quarQty = norm(quarantinedQtyRaw != null ? quarantinedQtyRaw : BigDecimal.ZERO);
+        if (acceptedQty.compareTo(BigDecimal.ZERO) < 0
+                || dmgQty.compareTo(BigDecimal.ZERO) < 0
+                || quarQty.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Batch receipt quantities must not be negative");
+        }
+        BigDecimal totalAdded = norm(acceptedQty.add(dmgQty).add(quarQty));
+        if (totalAdded.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Batch receipt total must be greater than zero");
+        }
+        this.onHandQuantity = norm(this.onHandQuantity.add(totalAdded));
+        this.damagedQuantity = norm(this.damagedQuantity.add(dmgQty));
+        this.quarantinedQuantity = norm(this.quarantinedQuantity.add(quarQty));
+        refreshStatus(today);
+    }
+
     public boolean isExpired(LocalDate today) {
         return expiryDate != null && expiryDate.isBefore(today);
     }

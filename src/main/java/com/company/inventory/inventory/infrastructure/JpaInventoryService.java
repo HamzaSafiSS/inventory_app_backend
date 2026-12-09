@@ -107,6 +107,12 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
 
     @Override
     @Transactional
+    public MovementView receiveInspectedGoods(ReceiveInspectedGoodsCommand command) {
+        return operationsHandler.receiveInspectedGoods(command);
+    }
+
+    @Override
+    @Transactional
     public MovementView dispatchStock(DispatchStockCommand command) {
         return operationsHandler.dispatchStock(command);
     }

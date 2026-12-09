@@ -1,6 +1,5 @@
 /**
- * Procurement module: purchase orders and partial goods receipts coordinating with Inventory and Costing.
- * Planned for Phase 9.
+ * Procurement module: purchase requests, purchase orders, configurable approvals,
+ * and goods receiving with inspection integrating with Supplier, Inventory, and Costing.
  */
 package com.company.inventory.procurement;
-

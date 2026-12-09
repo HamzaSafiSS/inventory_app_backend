@@ -81,6 +81,19 @@ public class InventoryBalanceEntity extends TenantScopedEntity {
         this.onHandQuantity = norm(this.onHandQuantity.add(qty));
     }
 
+    public void receiveInspected(BigDecimal acceptedQtyRaw, BigDecimal damagedQtyRaw, BigDecimal quarantinedQtyRaw) {
+        BigDecimal acceptedQty = normNonNegative(acceptedQtyRaw, "acceptedQuantity");
+        BigDecimal dmgQty = normNonNegative(damagedQtyRaw, "damagedQuantity");
+        BigDecimal quarQty = normNonNegative(quarantinedQtyRaw, "quarantinedQuantity");
+        BigDecimal totalAdded = norm(acceptedQty.add(dmgQty).add(quarQty));
+        if (totalAdded.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Total received stock quantity must be greater than zero");
+        }
+        this.onHandQuantity = norm(this.onHandQuantity.add(totalAdded));
+        this.damagedQuantity = norm(this.damagedQuantity.add(dmgQty));
+        this.quarantinedQuantity = norm(this.quarantinedQuantity.add(quarQty));
+    }
+
     public void decreaseEligibleOnHand(BigDecimal rawQty, BigDecimal nonExpiredEligible) {
         BigDecimal qty = requirePositive(rawQty);
         BigDecimal available = availableFromEligible(nonExpiredEligible);
@@ -248,6 +261,14 @@ public class InventoryBalanceEntity extends TenantScopedEntity {
 
     private BigDecimal norm(BigDecimal value) {
         return MoneyConstants.normalizeStorageAmount(value);
+    }
+
+    private BigDecimal normNonNegative(BigDecimal value, String fieldName) {
+        BigDecimal normalized = norm(value != null ? value : BigDecimal.ZERO);
+        if (normalized.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", fieldName + " must not be negative");
+        }
+        return normalized;
     }
 
     public UUID getWarehouseId() {

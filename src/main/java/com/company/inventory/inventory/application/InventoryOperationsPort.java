@@ -15,6 +15,8 @@ public interface InventoryOperationsPort {
 
     MovementView receiveStock(ReceiveStockCommand command);
 
+    MovementView receiveInspectedGoods(ReceiveInspectedGoodsCommand command);
+
     MovementView dispatchStock(DispatchStockCommand command);
 
     ReservationView reserveStock(ReserveStockCommand command);
@@ -44,6 +46,32 @@ public interface InventoryOperationsPort {
             LocalDate manufactureDate,
             LocalDate expiryDate,
             List<String> serialNumbers,
+            String referenceType,
+            UUID referenceId,
+            String referenceCode,
+            String reason,
+            UUID actorUserId,
+            String actorType,
+            String ipAddress
+    ) {
+    }
+
+    record ReceiveInspectedGoodsCommand(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            BigDecimal acceptedQuantity,
+            BigDecimal damagedQuantity,
+            BigDecimal quarantinedQuantity,
+            BigDecimal unitCost,
+            String currency,
+            String costSourceType,
+            String batchNumber,
+            LocalDate manufactureDate,
+            LocalDate expiryDate,
+            List<String> acceptedSerialNumbers,
+            List<String> damagedSerialNumbers,
+            List<String> quarantinedSerialNumbers,
             String referenceType,
             UUID referenceId,
             String referenceCode,

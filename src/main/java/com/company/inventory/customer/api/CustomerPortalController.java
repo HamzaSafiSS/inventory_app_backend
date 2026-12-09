@@ -73,5 +73,19 @@ public class CustomerPortalController {
                 customerPortalService.getLinkedCustomer(principal, customerId, HttpRequestMetadata.clientIp(request))
         ));
     }
+
+    @GetMapping("/customers/{customerId}/addresses")
+    @PreAuthorize("@authz.isCustomerPortal()")
+    @Operation(summary = "List addresses for a linked customer record owned by the authenticated portal account")
+    public ResponseEntity<ApiResponse<List<CustomerPortalService.LinkedCustomerAddressView>>> listLinkedCustomerAddresses(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID customerId,
+            HttpServletRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Linked customer addresses retrieved successfully",
+                customerPortalService.listLinkedCustomerAddresses(principal, customerId, HttpRequestMetadata.clientIp(request))
+        ));
+    }
 }
 

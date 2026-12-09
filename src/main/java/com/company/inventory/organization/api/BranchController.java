@@ -96,5 +96,39 @@ public class BranchController {
         );
         return ResponseEntity.ok(ApiResponse.ok("Branch updated successfully", updated));
     }
+
+    @PostMapping("/{branchId}/activate")
+    @PreAuthorize("@authz.hasCompanyPermission('BRANCH_MANAGE') and @authz.canAccessBranch(#branchId)")
+    @Operation(summary = "Activate an authorized branch")
+    public ResponseEntity<ApiResponse<BranchView>> activateBranch(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID branchId,
+            HttpServletRequest request
+    ) {
+        BranchView updated = organizationService.updateBranch(
+                principal,
+                branchId,
+                new UpdateBranchCommand(null, null, null, "ACTIVE"),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Branch activated successfully", updated));
+    }
+
+    @PostMapping("/{branchId}/deactivate")
+    @PreAuthorize("@authz.hasCompanyPermission('BRANCH_MANAGE') and @authz.canAccessBranch(#branchId)")
+    @Operation(summary = "Deactivate an authorized branch once it has no active warehouses")
+    public ResponseEntity<ApiResponse<BranchView>> deactivateBranch(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID branchId,
+            HttpServletRequest request
+    ) {
+        BranchView updated = organizationService.updateBranch(
+                principal,
+                branchId,
+                new UpdateBranchCommand(null, null, null, "INACTIVE"),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Branch deactivated successfully", updated));
+    }
 }
 

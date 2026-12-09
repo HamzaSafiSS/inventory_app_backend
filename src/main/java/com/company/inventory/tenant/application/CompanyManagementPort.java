@@ -16,6 +16,8 @@ public interface CompanyManagementPort {
 
     Optional<CompanyView> findCompany(UUID companyId);
 
+    CompanyView requireActiveCompany(UUID companyId);
+
     PagedResponse<CompanyView> listCompanies(String search, String status, Pageable pageable);
 }
 

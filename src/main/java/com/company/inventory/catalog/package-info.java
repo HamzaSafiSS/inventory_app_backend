@@ -1,6 +1,5 @@
 /**
- * Catalog module: products, variants, SKUs, categories, units of measure, attributes, and tracking rules.
- * Planned for Phase 7.
+ * Catalog module: products, variants, SKUs, categories, units of measure, attributes, images, and tracking rules.
  */
 package com.company.inventory.catalog;
 

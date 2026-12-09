@@ -53,6 +53,37 @@ public class CustomerEntity extends TenantScopedEntity {
         this.status = CustomerStatus.ACTIVE;
     }
 
+    public void update(
+            CustomerType customerType,
+            String customerName,
+            String email,
+            String phoneNumber,
+            String taxIdentificationNumber,
+            CustomerStatus status
+    ) {
+        if (customerType != null) {
+            this.customerType = customerType;
+        }
+        if (customerName != null && !customerName.isBlank()) {
+            this.customerName = customerName.trim();
+        }
+        if (email != null) {
+            String trimmed = email.trim();
+            this.email = trimmed.isEmpty() ? null : trimmed;
+        }
+        if (phoneNumber != null) {
+            String trimmed = phoneNumber.trim();
+            this.phoneNumber = trimmed.isEmpty() ? null : trimmed;
+        }
+        if (taxIdentificationNumber != null) {
+            String trimmed = taxIdentificationNumber.trim();
+            this.taxIdentificationNumber = trimmed.isEmpty() ? null : trimmed;
+        }
+        if (status != null) {
+            this.status = status;
+        }
+    }
+
     public CustomerType getCustomerType() {
         return customerType;
     }

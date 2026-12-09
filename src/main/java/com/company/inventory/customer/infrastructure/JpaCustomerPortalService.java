@@ -2,7 +2,6 @@ package com.company.inventory.customer.infrastructure;
 
 import com.company.inventory.audit.application.AuditEventPublisher;
 import com.company.inventory.audit.application.AuditEventRequest;
-import com.company.inventory.common.api.PagedResponse;
 import com.company.inventory.common.application.security.AuthenticatedPrincipal;
 import com.company.inventory.common.config.SecurityProperties;
 import com.company.inventory.common.exception.BadRequestException;
@@ -11,15 +10,12 @@ import com.company.inventory.common.exception.ForbiddenException;
 import com.company.inventory.common.exception.RateLimitExceededException;
 import com.company.inventory.common.exception.ResourceNotFoundException;
 import com.company.inventory.common.exception.UnauthorizedException;
-import com.company.inventory.customer.application.CustomerAdminService;
 import com.company.inventory.customer.application.CustomerPortalService;
 import com.company.inventory.customer.domain.CustomerAccountEntity;
 import com.company.inventory.customer.domain.CustomerAccountLinkEntity;
 import com.company.inventory.customer.domain.CustomerAccountStatus;
 import com.company.inventory.customer.domain.CustomerEntity;
 import com.company.inventory.customer.domain.CustomerLinkStatus;
-import com.company.inventory.customer.domain.CustomerStatus;
-import com.company.inventory.customer.domain.CustomerType;
 import com.company.inventory.identity.application.AuthNotificationPort;
 import com.company.inventory.identity.application.AuthRateLimitPort;
 import com.company.inventory.identity.application.CustomerPrincipalLookup;
@@ -29,8 +25,6 @@ import com.company.inventory.identity.application.TokenSessionPort;
 import com.company.inventory.tenant.application.CompanyManagementPort;
 import com.company.inventory.tenant.application.CompanyView;
 import com.company.inventory.tenant.application.TenantContextPort;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,12 +38,13 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
-class JpaCustomerPortalService implements CustomerPortalService, CustomerAdminService, CustomerPrincipalLookup {
+class JpaCustomerPortalService implements CustomerPortalService, CustomerPrincipalLookup {
 
     private static final String CUSTOMER_PORTAL_TYPE = "CUSTOMER_PORTAL";
     private static final Set<String> CUSTOMER_PORTAL_TYPES = Set.of(CUSTOMER_PORTAL_TYPE);
 
     private final CustomerRepository customerRepository;
+    private final CustomerAddressRepository customerAddressRepository;
     private final CustomerAccountRepository customerAccountRepository;
     private final CustomerAccountLinkRepository customerAccountLinkRepository;
     private final CompanyManagementPort companyManagementPort;
@@ -65,6 +60,7 @@ class JpaCustomerPortalService implements CustomerPortalService, CustomerAdminSe
 
     JpaCustomerPortalService(
             CustomerRepository customerRepository,
+            CustomerAddressRepository customerAddressRepository,
             CustomerAccountRepository customerAccountRepository,
             CustomerAccountLinkRepository customerAccountLinkRepository,
             CompanyManagementPort companyManagementPort,
@@ -79,6 +75,7 @@ class JpaCustomerPortalService implements CustomerPortalService, CustomerAdminSe
             SecurityProperties securityProperties
     ) {
         this.customerRepository = customerRepository;
+        this.customerAddressRepository = customerAddressRepository;
         this.customerAccountRepository = customerAccountRepository;
         this.customerAccountLinkRepository = customerAccountLinkRepository;
         this.companyManagementPort = companyManagementPort;
@@ -408,6 +405,55 @@ class JpaCustomerPortalService implements CustomerPortalService, CustomerAdminSe
     @Override
     @Transactional(readOnly = true)
     public LinkedCustomerView getLinkedCustomer(AuthenticatedPrincipal principal, UUID customerId, String ipAddress) {
+        CustomerAccountLinkEntity link = requireActiveCustomerLink(principal, customerId, ipAddress);
+
+        CustomerEntity customer = customerRepository.findByIdAndCompanyId(customerId, link.getCompanyId())
+                .orElseThrow(() -> new ResourceNotFoundException("Customer", customerId));
+
+        return new LinkedCustomerView(
+                customer.getId(),
+                customer.getCompanyId(),
+                customer.getCustomerType().name(),
+                customer.getCustomerName(),
+                customer.getEmail(),
+                customer.getPhoneNumber(),
+                customer.getStatus().name()
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LinkedCustomerAddressView> listLinkedCustomerAddresses(
+            AuthenticatedPrincipal principal,
+            UUID customerId,
+            String ipAddress
+    ) {
+        CustomerAccountLinkEntity link = requireActiveCustomerLink(principal, customerId, ipAddress);
+        return customerAddressRepository
+                .findAllByCompanyIdAndCustomerIdOrderByIsDefaultDescCreatedAtAsc(link.getCompanyId(), customerId)
+                .stream()
+                .map(addr -> new LinkedCustomerAddressView(
+                        addr.getId(),
+                        addr.getCompanyId(),
+                        addr.getCustomerId(),
+                        addr.getAddressType().name(),
+                        addr.getCountry(),
+                        addr.getRegion(),
+                        addr.getCity(),
+                        addr.getSubCity(),
+                        addr.getStreet(),
+                        addr.getAddressDescription(),
+                        addr.isDefault(),
+                        addr.getStatus().name()
+                ))
+                .toList();
+    }
+
+    private CustomerAccountLinkEntity requireActiveCustomerLink(
+            AuthenticatedPrincipal principal,
+            UUID customerId,
+            String ipAddress
+    ) {
         requireCustomerPortalPrincipal(principal);
         UUID accountId = principal.principalId();
         tenantContextPort.applyTransactionCustomerAccountContext(accountId);
@@ -429,154 +475,13 @@ class JpaCustomerPortalService implements CustomerPortalService, CustomerAdminSe
             ));
             throw new ForbiddenException("CUSTOMER_ACCESS_DENIED", "You do not have access to this customer record");
         }
-
-        CustomerEntity customer = customerRepository.findByIdAndCompanyId(customerId, link.getCompanyId())
-                .orElseThrow(() -> new ResourceNotFoundException("Customer", customerId));
-
-        return new LinkedCustomerView(
-                customer.getId(),
-                customer.getCompanyId(),
-                customer.getCustomerType().name(),
-                customer.getCustomerName(),
-                customer.getEmail(),
-                customer.getPhoneNumber(),
-                customer.getStatus().name()
-        );
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public PagedResponse<CustomerView> listCompanyCustomers(AuthenticatedPrincipal principal, Pageable pageable) {
-        UUID companyId = requireCompanyId(principal);
-        tenantContextPort.applyTransactionTenantContext(companyId);
-        Page<CustomerView> page = customerRepository.findAllByCompanyId(companyId, pageable).map(this::toCustomerView);
-        return PagedResponse.from(page);
-    }
-
-    @Override
-    @Transactional
-    public CustomerView createCompanyCustomer(
-            AuthenticatedPrincipal principal,
-            CreateCustomerCommand command,
-            String ipAddress
-    ) {
-        UUID companyId = requireCompanyId(principal);
-        tenantContextPort.applyTransactionTenantContext(companyId);
-
-        CustomerType type = CustomerType.INDIVIDUAL;
-        if (command.customerType() != null && !command.customerType().isBlank()) {
-            try {
-                type = CustomerType.valueOf(command.customerType().trim().toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException ex) {
-                throw new BadRequestException("INVALID_CUSTOMER_TYPE", "Invalid customerType: " + command.customerType());
-            }
-        }
-
-        CustomerEntity saved = customerRepository.save(new CustomerEntity(
-                companyId,
-                type,
-                command.customerName().trim(),
-                trimToNull(command.email()),
-                trimToNull(command.phoneNumber()),
-                trimToNull(command.taxIdentificationNumber())
-        ));
-
-        auditEventPublisher.record(AuditEventRequest.success(
-                companyId,
-                principal.principalId(),
-                principal.actorType(),
-                "CUSTOMER_CREATED",
-                "Customer",
-                saved.getId(),
-                null,
-                Map.of("customerName", saved.getCustomerName()),
-                ipAddress
-        ));
-        return toCustomerView(saved);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public CustomerView getCompanyCustomer(AuthenticatedPrincipal principal, UUID customerId) {
-        UUID companyId = requireCompanyId(principal);
-        tenantContextPort.applyTransactionTenantContext(companyId);
-        CustomerEntity customer = customerRepository.findByIdAndCompanyId(customerId, companyId)
-                .orElseThrow(() -> new ResourceNotFoundException("Customer", customerId));
-        return toCustomerView(customer);
-    }
-
-    @Override
-    @Transactional
-    public CustomerPortalLinkView linkPortalAccountToCustomer(
-            AuthenticatedPrincipal principal,
-            UUID customerId,
-            LinkPortalAccountCommand command,
-            String ipAddress
-    ) {
-        UUID companyId = requireCompanyId(principal);
-        tenantContextPort.applyTransactionTenantContext(companyId);
-
-        CustomerEntity customer = customerRepository.findByIdAndCompanyId(customerId, companyId)
-                .orElseThrow(() -> new ResourceNotFoundException("Customer", customerId));
-
-        CustomerAccountEntity account;
-        if (command.customerAccountId() != null) {
-            account = customerAccountRepository.findById(command.customerAccountId())
-                    .orElseThrow(() -> new ResourceNotFoundException("CustomerAccount", command.customerAccountId()));
-        } else if (command.customerAccountEmail() != null && !command.customerAccountEmail().isBlank()) {
-            account = customerAccountRepository
-                    .findByEmailIgnoreCase(command.customerAccountEmail().trim().toLowerCase(Locale.ROOT))
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "CustomerAccount", command.customerAccountEmail()
-                    ));
-        } else {
-            throw new BadRequestException(
-                    "MISSING_CUSTOMER_ACCOUNT_IDENTIFIER",
-                    "Either customerAccountId or customerAccountEmail is required"
-            );
-        }
-
-        if (customerAccountLinkRepository.existsByCustomerAccountIdAndCustomerId(account.getId(), customer.getId())) {
-            throw new ConflictException("CUSTOMER_ACCOUNT_ALREADY_LINKED", "Portal account is already linked to this customer");
-        }
-
-        CustomerAccountLinkEntity saved = customerAccountLinkRepository.save(
-                new CustomerAccountLinkEntity(companyId, account.getId(), customer.getId(), Instant.now())
-        );
-
-        auditEventPublisher.record(AuditEventRequest.success(
-                companyId,
-                principal.principalId(),
-                principal.actorType(),
-                "CUSTOMER_PORTAL_LINKED",
-                "CustomerAccountLink",
-                saved.getId(),
-                null,
-                Map.of("customerId", customer.getId(), "customerAccountId", account.getId()),
-                ipAddress
-        ));
-
-        return new CustomerPortalLinkView(
-                saved.getId(),
-                saved.getCompanyId(),
-                saved.getCustomerId(),
-                saved.getCustomerAccountId(),
-                saved.getLinkStatus().name(),
-                saved.getLinkedAt()
-        );
+        return link;
     }
 
     private void requireCustomerPortalPrincipal(AuthenticatedPrincipal principal) {
         if (principal == null || !CUSTOMER_PORTAL_TYPE.equals(principal.actorType())) {
             throw new ForbiddenException("FORBIDDEN", "Only customer portal accounts may access this endpoint");
         }
-    }
-
-    private UUID requireCompanyId(AuthenticatedPrincipal principal) {
-        if (principal == null || principal.activeCompanyId() == null) {
-            throw new ForbiddenException("COMPANY_CONTEXT_REQUIRED", "An active company context is required");
-        }
-        return principal.activeCompanyId();
     }
 
     private CustomerAccountView toAccountView(CustomerAccountEntity entity) {
@@ -587,20 +492,6 @@ class JpaCustomerPortalService implements CustomerPortalService, CustomerAdminSe
                 entity.getPhoneNumber(),
                 entity.getAccountStatus().name(),
                 entity.isEmailVerified()
-        );
-    }
-
-    private CustomerView toCustomerView(CustomerEntity entity) {
-        return new CustomerView(
-                entity.getId(),
-                entity.getCompanyId(),
-                entity.getCustomerType().name(),
-                entity.getCustomerName(),
-                entity.getEmail(),
-                entity.getPhoneNumber(),
-                entity.getTaxIdentificationNumber(),
-                entity.getStatus().name(),
-                entity.getCreatedAt()
         );
     }
 

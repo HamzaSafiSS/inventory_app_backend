@@ -109,6 +109,15 @@ public class CompanyEntity extends BaseEntity {
         }
     }
 
+    public void updateLocalization(String defaultCurrency, String defaultLanguage) {
+        if (defaultCurrency != null && !defaultCurrency.isBlank()) {
+            this.defaultCurrency = defaultCurrency.trim().toUpperCase(java.util.Locale.ROOT);
+        }
+        if (defaultLanguage != null && !defaultLanguage.isBlank()) {
+            this.defaultLanguage = defaultLanguage.trim().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
     public String getCompanyCode() {
         return companyCode;
     }

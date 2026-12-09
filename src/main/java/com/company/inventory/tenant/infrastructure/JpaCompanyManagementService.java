@@ -4,6 +4,7 @@ import com.company.inventory.audit.application.AuditEventPublisher;
 import com.company.inventory.audit.application.AuditEventRequest;
 import com.company.inventory.common.api.PagedResponse;
 import com.company.inventory.common.exception.BadRequestException;
+import com.company.inventory.common.exception.BusinessRuleException;
 import com.company.inventory.common.exception.ConflictException;
 import com.company.inventory.common.exception.ResourceNotFoundException;
 import com.company.inventory.tenant.application.CompanyManagementPort;
@@ -12,7 +13,9 @@ import com.company.inventory.tenant.application.CreateCompanyCommand;
 import com.company.inventory.tenant.application.TenantContextPort;
 import com.company.inventory.tenant.application.UpdateCompanyCommand;
 import com.company.inventory.tenant.domain.CompanyEntity;
+import com.company.inventory.tenant.domain.CompanyInventoryPolicyEntity;
 import com.company.inventory.tenant.domain.CompanyStatus;
+import com.company.inventory.tenant.domain.ReservationPolicyType;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -32,15 +35,18 @@ import java.util.UUID;
 class JpaCompanyManagementService implements CompanyManagementPort {
 
     private final CompanyRepository companyRepository;
+    private final CompanyInventoryPolicyRepository policyRepository;
     private final AuditEventPublisher auditEventPublisher;
     private final TenantContextPort tenantContextPort;
 
     JpaCompanyManagementService(
             CompanyRepository companyRepository,
+            CompanyInventoryPolicyRepository policyRepository,
             AuditEventPublisher auditEventPublisher,
             TenantContextPort tenantContextPort
     ) {
         this.companyRepository = companyRepository;
+        this.policyRepository = policyRepository;
         this.auditEventPublisher = auditEventPublisher;
         this.tenantContextPort = tenantContextPort;
     }
@@ -71,6 +77,13 @@ class JpaCompanyManagementService implements CompanyManagementPort {
                         : "en"
         );
         CompanyEntity saved = companyRepository.save(entity);
+        policyRepository.save(new CompanyInventoryPolicyEntity(
+                saved.getId(),
+                30,
+                "Online reservations expire after the configured duration unless confirmed/fulfilled.",
+                ReservationPolicyType.FULL_QUANTITY_REQUIRED,
+                false
+        ));
 
         auditEventPublisher.record(AuditEventRequest.success(
                 saved.getId(),
@@ -117,6 +130,13 @@ class JpaCompanyManagementService implements CompanyManagementPort {
                 targetStatus
         );
         CompanyEntity saved = companyRepository.save(entity);
+        policyRepository.save(new CompanyInventoryPolicyEntity(
+                saved.getId(),
+                30,
+                "Online reservations expire after the configured duration unless confirmed/fulfilled.",
+                ReservationPolicyType.FULL_QUANTITY_REQUIRED,
+                false
+        ));
 
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("companyName", saved.getCompanyName());
@@ -148,6 +168,20 @@ class JpaCompanyManagementService implements CompanyManagementPort {
     @Transactional(readOnly = true)
     public Optional<CompanyView> findCompany(UUID companyId) {
         return companyRepository.findById(companyId).map(this::toView);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CompanyView requireActiveCompany(UUID companyId) {
+        CompanyEntity entity = companyRepository.findById(companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Company", companyId));
+        if (entity.getStatus() != CompanyStatus.ACTIVE) {
+            throw new BusinessRuleException(
+                    "COMPANY_NOT_ACTIVE",
+                    "Company must be ACTIVE to perform this operation"
+            );
+        }
+        return toView(entity);
     }
 
     @Override

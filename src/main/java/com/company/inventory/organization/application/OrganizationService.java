@@ -32,5 +32,7 @@ public interface OrganizationService {
     );
 
     void deleteLocationAssignment(AuthenticatedPrincipal principal, UUID assignmentId, String ipAddress);
+
+    List<OrganizationHierarchyBranchView> getHierarchy(AuthenticatedPrincipal principal);
 }
 

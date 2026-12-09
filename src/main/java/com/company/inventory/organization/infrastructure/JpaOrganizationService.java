@@ -4,6 +4,7 @@ import com.company.inventory.audit.application.AuditEventPublisher;
 import com.company.inventory.audit.application.AuditEventRequest;
 import com.company.inventory.common.application.security.AuthenticatedPrincipal;
 import com.company.inventory.common.exception.BadRequestException;
+import com.company.inventory.common.exception.BusinessRuleException;
 import com.company.inventory.common.exception.ConflictException;
 import com.company.inventory.common.exception.ForbiddenException;
 import com.company.inventory.common.exception.ResourceNotFoundException;
@@ -15,6 +16,7 @@ import com.company.inventory.organization.application.LocationAssignmentSpec;
 import com.company.inventory.organization.application.LocationAssignmentView;
 import com.company.inventory.organization.application.LocationScopePort;
 import com.company.inventory.organization.application.LocationScopeSnapshot;
+import com.company.inventory.organization.application.OrganizationHierarchyBranchView;
 import com.company.inventory.organization.application.OrganizationService;
 import com.company.inventory.organization.application.UpdateBranchCommand;
 import com.company.inventory.organization.application.UpdateWarehouseCommand;
@@ -24,12 +26,15 @@ import com.company.inventory.organization.domain.LocationAssignmentEntity;
 import com.company.inventory.organization.domain.LocationAssignmentType;
 import com.company.inventory.organization.domain.OrganizationStatus;
 import com.company.inventory.organization.domain.WarehouseEntity;
+import com.company.inventory.tenant.application.CompanyManagementPort;
 import com.company.inventory.tenant.application.MembershipService;
 import com.company.inventory.tenant.application.SystemRoleCodes;
 import com.company.inventory.tenant.application.TenantContextPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +49,7 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
     private final WarehouseRepository warehouseRepository;
     private final LocationAssignmentRepository locationAssignmentRepository;
     private final MembershipService membershipService;
+    private final CompanyManagementPort companyManagementPort;
     private final TenantContextPort tenantContextPort;
     private final AuditEventPublisher auditEventPublisher;
 
@@ -52,6 +58,7 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
             WarehouseRepository warehouseRepository,
             LocationAssignmentRepository locationAssignmentRepository,
             MembershipService membershipService,
+            CompanyManagementPort companyManagementPort,
             TenantContextPort tenantContextPort,
             AuditEventPublisher auditEventPublisher
     ) {
@@ -59,6 +66,7 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
         this.warehouseRepository = warehouseRepository;
         this.locationAssignmentRepository = locationAssignmentRepository;
         this.membershipService = membershipService;
+        this.companyManagementPort = companyManagementPort;
         this.tenantContextPort = tenantContextPort;
         this.auditEventPublisher = auditEventPublisher;
     }
@@ -168,6 +176,7 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
     @Transactional
     public BranchView createBranch(AuthenticatedPrincipal principal, CreateBranchCommand command, String ipAddress) {
         UUID companyId = requireCompanyId(principal);
+        companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
         String code = command.branchCode().trim().toUpperCase(Locale.ROOT);
         if (branchRepository.existsByCompanyIdAndBranchCodeIgnoreCase(companyId, code)) {
@@ -209,12 +218,25 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
     @Transactional
     public BranchView updateBranch(AuthenticatedPrincipal principal, UUID branchId, UpdateBranchCommand command, String ipAddress) {
         UUID companyId = requireCompanyId(principal);
+        companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
         BranchEntity branch = branchRepository.findByIdAndCompanyId(branchId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Branch", branchId));
         enforceBranchScope(principal, branchId, "BRANCH_MANAGE");
 
         OrganizationStatus status = parseStatus(command.status());
+        if (status == OrganizationStatus.INACTIVE
+                && branch.getStatus() != OrganizationStatus.INACTIVE
+                && !warehouseRepository.findAllByCompanyIdAndBranchIdInAndStatus(
+                        companyId,
+                        List.of(branchId),
+                        OrganizationStatus.ACTIVE
+                ).isEmpty()) {
+            throw new BusinessRuleException(
+                    "BRANCH_HAS_ACTIVE_WAREHOUSES",
+                    "Cannot deactivate branch while active warehouses still belong to it"
+            );
+        }
         branch.update(command.branchName(), command.address(), command.phoneNumber(), status);
         BranchEntity saved = branchRepository.save(branch);
 
@@ -276,10 +298,17 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
     @Transactional
     public WarehouseView createWarehouse(AuthenticatedPrincipal principal, CreateWarehouseCommand command, String ipAddress) {
         UUID companyId = requireCompanyId(principal);
+        companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
         BranchEntity branch = branchRepository.findByIdAndCompanyId(command.branchId(), companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Branch", command.branchId()));
         enforceBranchScope(principal, branch.getId(), "WAREHOUSE_MANAGE");
+        if (branch.getStatus() != OrganizationStatus.ACTIVE) {
+            throw new BusinessRuleException(
+                    "BRANCH_NOT_ACTIVE",
+                    "Cannot create a warehouse under an inactive branch"
+            );
+        }
 
         String code = command.warehouseCode().trim().toUpperCase(Locale.ROOT);
         if (warehouseRepository.existsByCompanyIdAndWarehouseCodeIgnoreCase(companyId, code)) {
@@ -328,12 +357,23 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
             String ipAddress
     ) {
         UUID companyId = requireCompanyId(principal);
+        companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
         WarehouseEntity warehouse = warehouseRepository.findByIdAndCompanyId(warehouseId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Warehouse", warehouseId));
         enforceWarehouseScope(principal, warehouseId, "WAREHOUSE_MANAGE");
 
         OrganizationStatus status = parseStatus(command.status());
+        if (status == OrganizationStatus.ACTIVE && warehouse.getStatus() != OrganizationStatus.ACTIVE) {
+            BranchEntity branch = branchRepository.findByIdAndCompanyId(warehouse.getBranchId(), companyId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Branch", warehouse.getBranchId()));
+            if (branch.getStatus() != OrganizationStatus.ACTIVE) {
+                throw new BusinessRuleException(
+                        "BRANCH_NOT_ACTIVE",
+                        "Cannot activate a warehouse belonging to an inactive branch"
+                );
+            }
+        }
         warehouse.update(command.warehouseName(), command.address(), status);
         WarehouseEntity saved = warehouseRepository.save(warehouse);
 
@@ -382,6 +422,7 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
             String ipAddress
     ) {
         UUID companyId = requireCompanyId(principal);
+        companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
 
         if (!membershipService.membershipExistsInCompany(companyId, command.membershipId())) {
@@ -409,6 +450,7 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
     @Transactional
     public void deleteLocationAssignment(AuthenticatedPrincipal principal, UUID assignmentId, String ipAddress) {
         UUID companyId = requireCompanyId(principal);
+        companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
         LocationAssignmentEntity existing = locationAssignmentRepository.findByIdAndCompanyId(assignmentId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("LocationAssignment", assignmentId));
@@ -425,6 +467,38 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
                 null,
                 ipAddress
         ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OrganizationHierarchyBranchView> getHierarchy(AuthenticatedPrincipal principal) {
+        UUID companyId = requireCompanyId(principal);
+        tenantContextPort.applyTransactionTenantContext(companyId);
+
+        List<WarehouseView> scopedWarehouses = listWarehouses(principal, null);
+        Map<UUID, List<WarehouseView>> warehousesByBranch = new LinkedHashMap<>();
+        for (WarehouseView warehouse : scopedWarehouses) {
+            warehousesByBranch.computeIfAbsent(warehouse.branchId(), ignored -> new ArrayList<>()).add(warehouse);
+        }
+
+        List<BranchEntity> branches;
+        if (principal.companyWideLocationAccess()) {
+            branches = branchRepository.findAllByCompanyIdOrderByBranchCodeAsc(companyId);
+        } else {
+            Set<UUID> visibleBranchIds = new LinkedHashSet<>(principal.allowedBranchIds());
+            visibleBranchIds.addAll(warehousesByBranch.keySet());
+            if (visibleBranchIds.isEmpty()) {
+                return List.of();
+            }
+            branches = branchRepository.findAllByCompanyIdAndIdInOrderByBranchCodeAsc(companyId, visibleBranchIds);
+        }
+
+        return branches.stream()
+                .map(branch -> new OrganizationHierarchyBranchView(
+                        toBranchView(branch),
+                        List.copyOf(warehousesByBranch.getOrDefault(branch.getId(), List.of()))
+                ))
+                .toList();
     }
 
     private LocationAssignmentEntity persistAssignmentIfAbsent(

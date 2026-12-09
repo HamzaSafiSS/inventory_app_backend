@@ -128,5 +128,39 @@ public class PlatformCompanyController {
         );
         return ResponseEntity.ok(ApiResponse.ok("Company updated successfully", updated));
     }
+
+    @PostMapping("/{companyId}/activate")
+    @PreAuthorize("@authz.hasPlatformPermission('PLATFORM_COMPANY_UPDATE')")
+    @Operation(summary = "Activate a company for platform operations")
+    public ResponseEntity<ApiResponse<CompanyView>> activateCompany(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID companyId,
+            HttpServletRequest request
+    ) {
+        CompanyView updated = companyManagementPort.updateCompany(
+                companyId,
+                new UpdateCompanyCommand(null, null, null, null, null, null, null, "ACTIVE"),
+                principal.principalId(),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Company activated successfully", updated));
+    }
+
+    @PostMapping("/{companyId}/deactivate")
+    @PreAuthorize("@authz.hasPlatformPermission('PLATFORM_COMPANY_UPDATE')")
+    @Operation(summary = "Deactivate a company while preserving historical business records")
+    public ResponseEntity<ApiResponse<CompanyView>> deactivateCompany(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID companyId,
+            HttpServletRequest request
+    ) {
+        CompanyView updated = companyManagementPort.updateCompany(
+                companyId,
+                new UpdateCompanyCommand(null, null, null, null, null, null, null, "INACTIVE"),
+                principal.principalId(),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Company deactivated successfully", updated));
+    }
 }
 

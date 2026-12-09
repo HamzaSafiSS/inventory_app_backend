@@ -1,6 +1,5 @@
 /**
- * Customer module: company-specific customer records and customer portal account links.
- * Planned for Phase 7.
+ * Customer module: company-specific customer records, addresses, contacts, and customer portal account links.
  */
 package com.company.inventory.customer;
 

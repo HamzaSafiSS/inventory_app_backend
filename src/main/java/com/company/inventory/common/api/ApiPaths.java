@@ -20,6 +20,15 @@ public final class ApiPaths {
     public static final String AUDIT_EVENTS_BASE = BASE_V1 + "/audit-events";
     public static final String PLATFORM_BASE = BASE_V1 + "/platform";
     public static final String CUSTOMER_PORTAL_BASE = BASE_V1 + "/customer-portal";
+    public static final String COMPANIES_BASE = BASE_V1 + "/companies";
+    public static final String ORGANIZATION_BASE = BASE_V1 + "/organization";
+    public static final String CATEGORIES_BASE = BASE_V1 + "/categories";
+    public static final String UNITS_OF_MEASURE_BASE = BASE_V1 + "/units-of-measure";
+    public static final String PRODUCTS_BASE = BASE_V1 + "/products";
+    public static final String VARIANTS_BASE = BASE_V1 + "/variants";
+    public static final String ATTRIBUTES_BASE = BASE_V1 + "/attributes";
+    public static final String CUSTOMERS_BASE = BASE_V1 + "/customers";
+    public static final String SUPPLIERS_BASE = BASE_V1 + "/suppliers";
 
     private ApiPaths() {
     }

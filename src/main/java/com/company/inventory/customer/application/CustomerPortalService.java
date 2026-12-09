@@ -29,6 +29,12 @@ public interface CustomerPortalService {
 
     LinkedCustomerView getLinkedCustomer(AuthenticatedPrincipal principal, UUID customerId, String ipAddress);
 
+    List<LinkedCustomerAddressView> listLinkedCustomerAddresses(
+            AuthenticatedPrincipal principal,
+            UUID customerId,
+            String ipAddress
+    );
+
     record RegisterCustomerAccountCommand(
             @NotBlank(message = "Full name is required") @Size(max = 150) String fullName,
             @NotBlank(message = "Email is required") @Email(message = "Invalid email format") @Size(max = 255) String email,
@@ -82,6 +88,22 @@ public interface CustomerPortalService {
             String customerName,
             String email,
             String phoneNumber,
+            String status
+    ) {
+    }
+
+    record LinkedCustomerAddressView(
+            UUID id,
+            UUID companyId,
+            UUID customerId,
+            String addressType,
+            String country,
+            String region,
+            String city,
+            String subCity,
+            String street,
+            String addressDescription,
+            boolean isDefault,
             String status
     ) {
     }

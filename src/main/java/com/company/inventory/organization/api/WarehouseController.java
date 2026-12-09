@@ -100,5 +100,39 @@ public class WarehouseController {
         );
         return ResponseEntity.ok(ApiResponse.ok("Warehouse updated successfully", updated));
     }
+
+    @PostMapping("/{warehouseId}/activate")
+    @PreAuthorize("@authz.hasCompanyPermission('WAREHOUSE_MANAGE') and @authz.canAccessWarehouse(#warehouseId)")
+    @Operation(summary = "Activate an authorized warehouse belonging to an active branch")
+    public ResponseEntity<ApiResponse<WarehouseView>> activateWarehouse(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID warehouseId,
+            HttpServletRequest request
+    ) {
+        WarehouseView updated = organizationService.updateWarehouse(
+                principal,
+                warehouseId,
+                new UpdateWarehouseCommand(null, null, "ACTIVE"),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Warehouse activated successfully", updated));
+    }
+
+    @PostMapping("/{warehouseId}/deactivate")
+    @PreAuthorize("@authz.hasCompanyPermission('WAREHOUSE_MANAGE') and @authz.canAccessWarehouse(#warehouseId)")
+    @Operation(summary = "Deactivate an authorized warehouse while preserving history")
+    public ResponseEntity<ApiResponse<WarehouseView>> deactivateWarehouse(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID warehouseId,
+            HttpServletRequest request
+    ) {
+        WarehouseView updated = organizationService.updateWarehouse(
+                principal,
+                warehouseId,
+                new UpdateWarehouseCommand(null, null, "INACTIVE"),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Warehouse deactivated successfully", updated));
+    }
 }
 

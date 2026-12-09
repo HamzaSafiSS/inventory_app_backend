@@ -210,6 +210,25 @@ class JpaCompanyManagementService implements CompanyManagementPort {
         return PagedResponse.from(page);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public InventoryPolicySnapshot getInventoryPolicyForCompany(UUID companyId) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return policyRepository.findByCompanyId(companyId)
+                .map(p -> new InventoryPolicySnapshot(
+                        companyId,
+                        p.getOnlineReservationDurationMinutes(),
+                        p.getDefaultReservationPolicy().name(),
+                        p.isStaffOrderAutoExpire()
+                ))
+                .orElseGet(() -> new InventoryPolicySnapshot(
+                        companyId,
+                        30,
+                        ReservationPolicyType.FULL_QUANTITY_REQUIRED.name(),
+                        false
+                ));
+    }
+
     private CompanyView toView(CompanyEntity entity) {
         return new CompanyView(
                 entity.getId(),

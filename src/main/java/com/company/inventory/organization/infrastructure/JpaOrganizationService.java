@@ -20,6 +20,7 @@ import com.company.inventory.organization.application.OrganizationHierarchyBranc
 import com.company.inventory.organization.application.OrganizationService;
 import com.company.inventory.organization.application.UpdateBranchCommand;
 import com.company.inventory.organization.application.UpdateWarehouseCommand;
+import com.company.inventory.organization.application.WarehouseLookupPort;
 import com.company.inventory.organization.application.WarehouseView;
 import com.company.inventory.organization.domain.BranchEntity;
 import com.company.inventory.organization.domain.LocationAssignmentEntity;
@@ -43,7 +44,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
-class JpaOrganizationService implements OrganizationService, LocationScopePort {
+class JpaOrganizationService implements OrganizationService, LocationScopePort, WarehouseLookupPort {
 
     private final BranchRepository branchRepository;
     private final WarehouseRepository warehouseRepository;
@@ -141,6 +142,38 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort {
             );
             persistAssignmentIfAbsent(companyId, membershipId, target, actorUserId, ipAddress, false);
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<WarehouseSummary> findWarehouse(UUID companyId, UUID warehouseId) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return warehouseRepository.findByIdAndCompanyId(warehouseId, companyId)
+                .map(w -> new WarehouseSummary(
+                        w.getId(),
+                        w.getCompanyId(),
+                        w.getBranchId(),
+                        w.getWarehouseCode(),
+                        w.getWarehouseName(),
+                        w.getStatus().name()
+                ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public WarehouseSummary requireWarehouse(UUID companyId, UUID warehouseId) {
+        return findWarehouse(companyId, warehouseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Warehouse", warehouseId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public WarehouseSummary requireActiveWarehouse(UUID companyId, UUID warehouseId) {
+        WarehouseSummary summary = requireWarehouse(companyId, warehouseId);
+        if (!OrganizationStatus.ACTIVE.name().equals(summary.status())) {
+            throw new BusinessRuleException("WAREHOUSE_NOT_ACTIVE", "Warehouse must be ACTIVE");
+        }
+        return summary;
     }
 
     @Override

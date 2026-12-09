@@ -29,6 +29,9 @@ public final class ApiPaths {
     public static final String ATTRIBUTES_BASE = BASE_V1 + "/attributes";
     public static final String CUSTOMERS_BASE = BASE_V1 + "/customers";
     public static final String SUPPLIERS_BASE = BASE_V1 + "/suppliers";
+    public static final String INVENTORY_BASE = BASE_V1 + "/inventory";
+    public static final String STOCK_TRANSFERS_BASE = BASE_V1 + "/stock-transfers";
+    public static final String COSTING_BASE = BASE_V1 + "/costing";
 
     private ApiPaths() {
     }

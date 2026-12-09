@@ -1,0 +1,19 @@
+package com.company.inventory.inventory.domain;
+
+public enum MovementType {
+    RECEIPT,
+    DISPATCH,
+    RESERVATION,
+    RESERVATION_RELEASE,
+    ADJUSTMENT_INCREASE,
+    ADJUSTMENT_DECREASE,
+    MARK_DAMAGED,
+    MARK_QUARANTINED,
+    RESTORE_AVAILABLE,
+    COUNT_VARIANCE_IN,
+    COUNT_VARIANCE_OUT,
+    TRANSFER_OUT,
+    TRANSFER_IN,
+    TRANSFER_LOSS
+}
+

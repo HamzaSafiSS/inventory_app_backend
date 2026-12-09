@@ -19,5 +19,15 @@ public interface CompanyManagementPort {
     CompanyView requireActiveCompany(UUID companyId);
 
     PagedResponse<CompanyView> listCompanies(String search, String status, Pageable pageable);
+
+    InventoryPolicySnapshot getInventoryPolicyForCompany(UUID companyId);
+
+    record InventoryPolicySnapshot(
+            UUID companyId,
+            int onlineReservationDurationMinutes,
+            String defaultReservationPolicy,
+            boolean staffOrderAutoExpire
+    ) {
+    }
 }
 

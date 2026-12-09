@@ -3,6 +3,7 @@ package com.company.inventory.catalog.infrastructure;
 import com.company.inventory.catalog.application.CatalogLookupPort;
 import com.company.inventory.catalog.domain.CatalogStatus;
 import com.company.inventory.catalog.domain.ProductEntity;
+import com.company.inventory.catalog.domain.ProductTrackingConfigurationEntity;
 import com.company.inventory.catalog.domain.ProductVariantEntity;
 import com.company.inventory.common.exception.BusinessRuleException;
 import com.company.inventory.common.exception.ResourceNotFoundException;
@@ -24,15 +25,18 @@ class JpaCatalogLookupAdapter implements CatalogLookupPort {
 
     private final ProductVariantRepository variantRepository;
     private final ProductRepository productRepository;
+    private final ProductTrackingConfigurationRepository trackingRepository;
     private final TenantContextPort tenantContextPort;
 
     JpaCatalogLookupAdapter(
             ProductVariantRepository variantRepository,
             ProductRepository productRepository,
+            ProductTrackingConfigurationRepository trackingRepository,
             TenantContextPort tenantContextPort
     ) {
         this.variantRepository = variantRepository;
         this.productRepository = productRepository;
+        this.trackingRepository = trackingRepository;
         this.tenantContextPort = tenantContextPort;
     }
 
@@ -88,6 +92,30 @@ class JpaCatalogLookupAdapter implements CatalogLookupPort {
             );
         }
         return toSummary(variant, product);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<TrackingConfigurationSummary> findTrackingConfiguration(UUID companyId, UUID variantId) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return trackingRepository.findByCompanyIdAndProductVariantId(companyId, variantId)
+                .map(cfg -> new TrackingConfigurationSummary(
+                        cfg.getProductVariantId(),
+                        cfg.isQuantityTrackingEnabled(),
+                        cfg.isSerialTrackingEnabled(),
+                        cfg.isBatchTrackingEnabled(),
+                        cfg.isExpiryTrackingEnabled()
+                ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TrackingConfigurationSummary requireTrackingConfiguration(UUID companyId, UUID variantId) {
+        return findTrackingConfiguration(companyId, variantId)
+                .orElseGet(() -> {
+                    requireVariant(companyId, variantId);
+                    return new TrackingConfigurationSummary(variantId, true, false, false, false);
+                });
     }
 
     private ProductVariantSummary toSummary(UUID companyId, ProductVariantEntity variant) {

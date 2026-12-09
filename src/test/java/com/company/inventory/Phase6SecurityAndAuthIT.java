@@ -404,12 +404,21 @@ class Phase6SecurityAndAuthIT {
         AuthCookiesAndToken empLogin = loginInternal(newEmpEmail, STRONG_PASS, null);
 
         // Forgot password returns 200 identically for unknown & known emails
+        String recoveryIp = "198.51.101." + (10 + Math.abs(UUID.randomUUID().hashCode()) % 200);
         mockMvc.perform(post(ApiPaths.AUTH_BASE + "/forgot-password")
+                        .with(req -> {
+                            req.setRemoteAddr(recoveryIp);
+                            return req;
+                        })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of("email", "missing-person@acme.et"))))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post(ApiPaths.AUTH_BASE + "/forgot-password")
+                        .with(req -> {
+                            req.setRemoteAddr(recoveryIp);
+                            return req;
+                        })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of("email", newEmpEmail))))
                 .andExpect(status().isOk());

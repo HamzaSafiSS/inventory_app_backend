@@ -30,4 +30,5 @@ app:
       bcrypt-strength: 10
     rate-limit:
       auth-requests-per-minute-per-ip: 300
+      recovery-requests-per-window: 300
 

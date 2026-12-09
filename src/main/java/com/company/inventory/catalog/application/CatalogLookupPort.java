@@ -21,6 +21,10 @@ public interface CatalogLookupPort {
 
     ProductVariantSummary requireActiveVariant(UUID companyId, UUID variantId);
 
+    Optional<TrackingConfigurationSummary> findTrackingConfiguration(UUID companyId, UUID variantId);
+
+    TrackingConfigurationSummary requireTrackingConfiguration(UUID companyId, UUID variantId);
+
     record ProductVariantSummary(
             UUID variantId,
             UUID companyId,
@@ -32,6 +36,15 @@ public interface CatalogLookupPort {
             String currency,
             UUID unitOfMeasureId,
             String status
+    ) {
+    }
+
+    record TrackingConfigurationSummary(
+            UUID productVariantId,
+            boolean quantityTrackingEnabled,
+            boolean serialTrackingEnabled,
+            boolean batchTrackingEnabled,
+            boolean expiryTrackingEnabled
     ) {
     }
 }

@@ -218,6 +218,14 @@ class JpaMembershipService implements MembershipService {
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<CompanyMembershipView> findMembershipInCompany(UUID companyId, UUID membershipId) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return membershipRepository.findByIdAndCompanyId(membershipId, companyId)
+                .map(m -> toCompanyMembershipView(m, loadRoleCodes(companyId, m.getId())));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Optional<CompanyMembershipView> findUserMembershipInCompany(UUID userId, UUID companyId) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         return membershipRepository.findByUserIdAndCompanyId(userId, companyId)

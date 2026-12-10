@@ -7,6 +7,7 @@ public enum OrderStatus {
     PROCESSING,
     PARTIALLY_DISPATCHED,
     DISPATCHED,
+    DELIVERED,
     CANCELLED,
     EXPIRED
 }

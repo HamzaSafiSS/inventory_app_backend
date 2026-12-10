@@ -22,6 +22,8 @@ public interface MembershipService {
 
     boolean membershipExistsInCompany(UUID companyId, UUID membershipId);
 
+    Optional<CompanyMembershipView> findMembershipInCompany(UUID companyId, UUID membershipId);
+
     Optional<CompanyMembershipView> findUserMembershipInCompany(UUID userId, UUID companyId);
 
     PagedResponse<CompanyMembershipView> listCompanyMemberships(UUID companyId, Pageable pageable);

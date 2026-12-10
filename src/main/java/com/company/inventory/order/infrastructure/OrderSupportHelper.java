@@ -279,6 +279,7 @@ class OrderSupportHelper {
                 item.getVariantNameSnapshot(),
                 item.getOrderedQuantity(),
                 item.getDispatchedQuantity(),
+                item.getDeliveredQuantity(),
                 item.getUnitPrice(),
                 item.getDiscountType().name(),
                 item.getDiscountValue(),

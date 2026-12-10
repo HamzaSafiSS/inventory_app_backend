@@ -305,6 +305,12 @@ public class SalesOrderEntity extends TenantScopedEntity {
                     "Dispatched orders cannot be cancelled through ordinary cancellation"
             );
         }
+        if (this.status == OrderStatus.DELIVERED) {
+            throw new BusinessRuleException(
+                    "CANNOT_CANCEL_DISPATCHED_ORDER",
+                    "Delivered orders cannot be cancelled through ordinary cancellation"
+            );
+        }
         if (this.status == OrderStatus.CANCELLED) {
             return;
         }
@@ -347,6 +353,20 @@ public class SalesOrderEntity extends TenantScopedEntity {
 
     public void markDispatched() {
         applyDispatchProgress(true);
+    }
+
+    public void applyDeliveryProgress(boolean allItemsFullyDelivered) {
+        if (this.status != OrderStatus.PARTIALLY_DISPATCHED
+                && this.status != OrderStatus.DISPATCHED
+                && this.status != OrderStatus.DELIVERED) {
+            throw new BusinessRuleException(
+                    "INVALID_ORDER_TRANSITION",
+                    "Order in status " + this.status + " cannot record delivery completion"
+            );
+        }
+        if (allItemsFullyDelivered) {
+            this.status = OrderStatus.DELIVERED;
+        }
     }
 
     public void applyPaymentAllocation(BigDecimal rawAmount) {

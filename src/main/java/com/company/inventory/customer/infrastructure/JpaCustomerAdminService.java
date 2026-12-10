@@ -18,6 +18,7 @@ import com.company.inventory.customer.domain.CustomerAddressEntity;
 import com.company.inventory.customer.domain.CustomerAddressType;
 import com.company.inventory.customer.domain.CustomerContactEntity;
 import com.company.inventory.customer.domain.CustomerEntity;
+import com.company.inventory.customer.domain.CustomerLinkStatus;
 import com.company.inventory.customer.domain.CustomerRecordStatus;
 import com.company.inventory.customer.domain.CustomerStatus;
 import com.company.inventory.customer.domain.CustomerType;
@@ -573,6 +574,46 @@ class JpaCustomerAdminService implements CustomerAdminService, CustomerLookupPor
                         addr.isDefault(),
                         addr.getStatus().name()
                 ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CustomerPortalLinkSummary requireActivePortalCustomerLink(UUID customerAccountId, UUID customerId) {
+        tenantContextPort.applyTransactionCustomerAccountContext(customerAccountId);
+        tenantContextPort.applyTransactionRlsScope("CUSTOMER_PORTAL");
+        CustomerAccountLinkEntity link = customerAccountLinkRepository
+                .findByCustomerAccountIdAndCustomerIdAndLinkStatus(
+                        customerAccountId, customerId, CustomerLinkStatus.ACTIVE)
+                .orElseThrow(() -> new ForbiddenException(
+                        "CUSTOMER_ACCESS_DENIED",
+                        "You do not have access to this customer record"
+                ));
+        tenantContextPort.applyTransactionTenantContext(link.getCompanyId());
+        CustomerEntity customer = requireCustomerEntity(link.getCompanyId(), customerId);
+        if (customer.getStatus() != CustomerStatus.ACTIVE) {
+            throw new BusinessRuleException("CUSTOMER_NOT_ACTIVE", "Customer must be ACTIVE");
+        }
+        return new CustomerPortalLinkSummary(
+                customerAccountId,
+                customer.getId(),
+                customer.getCompanyId(),
+                customer.getCustomerName(),
+                customer.getCustomerType().name(),
+                customer.getStatus().name()
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UUID> findLinkedCustomerIds(UUID customerAccountId) {
+        tenantContextPort.applyTransactionCustomerAccountContext(customerAccountId);
+        tenantContextPort.applyTransactionRlsScope("CUSTOMER_PORTAL");
+        return customerAccountLinkRepository
+                .findAllByCustomerAccountIdAndLinkStatusOrderByLinkedAtAsc(
+                        customerAccountId, CustomerLinkStatus.ACTIVE)
+                .stream()
+                .map(CustomerAccountLinkEntity::getCustomerId)
+                .toList();
     }
 
     private void clearExistingDefaultAddress(UUID companyId, UUID customerId, UUID excludeAddressId) {

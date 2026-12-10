@@ -1,5 +1,6 @@
 package com.company.inventory.customer.application;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -17,6 +18,20 @@ public interface CustomerLookupPort {
     CustomerSummary requireActiveCustomer(UUID companyId, UUID customerId);
 
     Optional<CustomerAddressSummary> findAddress(UUID companyId, UUID customerId, UUID addressId);
+
+    CustomerPortalLinkSummary requireActivePortalCustomerLink(UUID customerAccountId, UUID customerId);
+
+    List<UUID> findLinkedCustomerIds(UUID customerAccountId);
+
+    record CustomerPortalLinkSummary(
+            UUID customerAccountId,
+            UUID customerId,
+            UUID companyId,
+            String customerName,
+            String customerType,
+            String status
+    ) {
+    }
 
     record CustomerSummary(
             UUID customerId,

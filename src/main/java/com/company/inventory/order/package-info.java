@@ -1,6 +1,6 @@
 /**
- * Order module: sales orders, order sources, status history, and atomic full-quantity reservation coordination.
- * Planned for Phase 10.
+ * Order module: sales orders, multi-source intake (internal, cashier, customer portal, integration),
+ * tax/discount/shipping financial snapshots, multi-warehouse allocation, atomic reservation coordination,
+ * cancellation, and payment balance integration.
  */
 package com.company.inventory.order;
-

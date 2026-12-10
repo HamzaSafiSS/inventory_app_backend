@@ -55,6 +55,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -562,6 +563,30 @@ class JpaInventoryOperationsHandler {
 
     @Transactional
     int expireStaleReservations(UUID companyId, UUID actorUserId, String actorType) {
+        return expireStaleReservationsInternal(companyId, actorUserId, actorType, false).size();
+    }
+
+    @Transactional
+    List<UUID> expireStaleOrderReservations(UUID companyId, UUID actorUserId, String actorType) {
+        return expireStaleReservationsInternal(companyId, actorUserId, actorType, true);
+    }
+
+    @Transactional(readOnly = true)
+    Optional<ReservationView> findReservation(UUID companyId, UUID reservationId) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return reservationRepository.findByIdAndCompanyId(reservationId, companyId)
+                .map(r -> helper.toReservationView(
+                        r,
+                        reservationItemRepository.findAllByCompanyIdAndReservationIdOrderByCreatedAtAsc(companyId, r.getId())
+                ));
+    }
+
+    private List<UUID> expireStaleReservationsInternal(
+            UUID companyId,
+            UUID actorUserId,
+            String actorType,
+            boolean onlySalesOrders
+    ) {
         companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
         Instant now = Instant.now();
@@ -570,15 +595,23 @@ class JpaInventoryOperationsHandler {
                 Set.of(ReservationStatus.ACTIVE, ReservationStatus.PARTIALLY_FULFILLED),
                 now
         );
-        int count = 0;
+        List<UUID> expiredOrderIds = new ArrayList<>();
         for (StockReservationEntity reservation : expiredList) {
             reservation.markExpired(now);
             releaseReservationItemsInternal(
                     companyId, reservation, "Reservation expired", actorUserId, actorType, null, now
             );
-            count++;
+            if (!onlySalesOrders || reservation.getReferenceType() == ReservationReferenceType.SALES_ORDER) {
+                if (reservation.getReferenceId() != null) {
+                    expiredOrderIds.add(reservation.getReferenceId());
+                } else if (!onlySalesOrders) {
+                    expiredOrderIds.add(reservation.getId());
+                }
+            } else if (!onlySalesOrders) {
+                expiredOrderIds.add(reservation.getId());
+            }
         }
-        return count;
+        return expiredOrderIds;
     }
 
     @Transactional

@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -140,6 +141,18 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
     @Transactional
     public int expireStaleReservations(UUID companyId, UUID actorUserId, String actorType) {
         return operationsHandler.expireStaleReservations(companyId, actorUserId, actorType);
+    }
+
+    @Override
+    @Transactional
+    public List<UUID> expireStaleOrderReservations(UUID companyId, UUID actorUserId, String actorType) {
+        return operationsHandler.expireStaleOrderReservations(companyId, actorUserId, actorType);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ReservationView> findReservation(UUID companyId, UUID reservationId) {
+        return operationsHandler.findReservation(companyId, reservationId);
     }
 
     @Override

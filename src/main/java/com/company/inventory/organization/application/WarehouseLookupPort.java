@@ -1,5 +1,6 @@
 package com.company.inventory.organization.application;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +16,8 @@ public interface WarehouseLookupPort {
     WarehouseSummary requireWarehouse(UUID companyId, UUID warehouseId);
 
     WarehouseSummary requireActiveWarehouse(UUID companyId, UUID warehouseId);
+
+    List<WarehouseSummary> listActiveWarehouses(UUID companyId);
 
     record WarehouseSummary(
             UUID warehouseId,

@@ -36,6 +36,8 @@ public final class ApiPaths {
     public static final String PURCHASE_REQUESTS_BASE = BASE_V1 + "/purchase-requests";
     public static final String PURCHASE_ORDERS_BASE = BASE_V1 + "/purchase-orders";
     public static final String GOODS_RECEIPTS_BASE = BASE_V1 + "/goods-receipts";
+    public static final String ORDERS_BASE = BASE_V1 + "/orders";
+    public static final String PAYMENTS_BASE = BASE_V1 + "/payments";
 
     private ApiPaths() {
     }

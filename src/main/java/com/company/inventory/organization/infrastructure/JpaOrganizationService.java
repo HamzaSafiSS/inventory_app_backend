@@ -178,6 +178,23 @@ class JpaOrganizationService implements OrganizationService, LocationScopePort, 
 
     @Override
     @Transactional(readOnly = true)
+    public List<WarehouseSummary> listActiveWarehouses(UUID companyId) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return warehouseRepository.findAllByCompanyIdOrderByWarehouseCodeAsc(companyId).stream()
+                .filter(w -> w.getStatus() == OrganizationStatus.ACTIVE)
+                .map(w -> new WarehouseSummary(
+                        w.getId(),
+                        w.getCompanyId(),
+                        w.getBranchId(),
+                        w.getWarehouseCode(),
+                        w.getWarehouseName(),
+                        w.getStatus().name()
+                ))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public OrganizationSummaryView getCompanyOrganizationSummary(UUID companyId) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         return new OrganizationSummaryView(

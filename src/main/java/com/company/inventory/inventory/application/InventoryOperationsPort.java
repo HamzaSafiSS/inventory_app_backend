@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -31,6 +32,10 @@ public interface InventoryOperationsPort {
     );
 
     int expireStaleReservations(UUID companyId, UUID actorUserId, String actorType);
+
+    List<UUID> expireStaleOrderReservations(UUID companyId, UUID actorUserId, String actorType);
+
+    Optional<ReservationView> findReservation(UUID companyId, UUID reservationId);
 
     AvailabilityView checkAvailability(UUID companyId, UUID warehouseId, UUID productVariantId);
 

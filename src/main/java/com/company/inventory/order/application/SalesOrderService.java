@@ -214,6 +214,7 @@ public interface SalesOrderService {
             String productNameSnapshot,
             String variantNameSnapshot,
             BigDecimal orderedQuantity,
+            BigDecimal dispatchedQuantity,
             BigDecimal unitPrice,
             String discountType,
             BigDecimal discountValue,

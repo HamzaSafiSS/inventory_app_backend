@@ -157,6 +157,17 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<UUID> findBatchIdByNumber(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            String batchNumber
+    ) {
+        return operationsHandler.findBatchIdByNumber(companyId, warehouseId, productVariantId, batchNumber);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public AvailabilityView checkAvailability(UUID companyId, UUID warehouseId, UUID productVariantId) {
         return operationsHandler.checkAvailability(companyId, warehouseId, productVariantId);
     }

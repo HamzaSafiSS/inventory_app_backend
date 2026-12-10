@@ -41,6 +41,9 @@ public class SalesOrderItemEntity extends TenantScopedEntity {
     @Column(name = "ordered_quantity", nullable = false, precision = MoneyConstants.DATABASE_PRECISION, scale = MoneyConstants.DATABASE_SCALE)
     private BigDecimal orderedQuantity;
 
+    @Column(name = "dispatched_quantity", nullable = false, precision = MoneyConstants.DATABASE_PRECISION, scale = MoneyConstants.DATABASE_SCALE)
+    private BigDecimal dispatchedQuantity;
+
     @Column(name = "unit_price", nullable = false, precision = MoneyConstants.DATABASE_PRECISION, scale = MoneyConstants.DATABASE_SCALE)
     private BigDecimal unitPrice;
 
@@ -97,6 +100,7 @@ public class SalesOrderItemEntity extends TenantScopedEntity {
             throw new BusinessRuleException("INVALID_UNIT_PRICE", "unitPrice must be zero or greater");
         }
         this.orderedQuantity = qty;
+        this.dispatchedQuantity = MoneyConstants.normalizeStorageAmount(BigDecimal.ZERO);
         this.unitPrice = price;
         this.lineSubtotal = MoneyConstants.normalizeStorageAmount(qty.multiply(price));
         this.discountType = discountType != null ? discountType : DiscountType.NONE;
@@ -155,6 +159,30 @@ public class SalesOrderItemEntity extends TenantScopedEntity {
 
     public BigDecimal getOrderedQuantity() {
         return orderedQuantity;
+    }
+
+    public BigDecimal getDispatchedQuantity() {
+        return dispatchedQuantity;
+    }
+
+    public BigDecimal remainingDispatchQuantity() {
+        return MoneyConstants.normalizeStorageAmount(orderedQuantity.subtract(dispatchedQuantity).max(BigDecimal.ZERO));
+    }
+
+    public void applyDispatched(BigDecimal rawQty) {
+        BigDecimal qty = MoneyConstants.normalizeStorageAmount(rawQty);
+        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Dispatched quantity must be greater than zero");
+        }
+        BigDecimal rem = remainingDispatchQuantity();
+        if (qty.compareTo(rem) > 0) {
+            throw new BusinessRuleException(
+                    "DISPATCH_QUANTITY_EXCEEDS_ORDERED",
+                    "Dispatch quantity (" + qty + ") exceeds remaining undispatched quantity (" + rem
+                            + ") for SKU " + skuSnapshot
+            );
+        }
+        this.dispatchedQuantity = MoneyConstants.normalizeStorageAmount(this.dispatchedQuantity.add(qty));
     }
 
     public BigDecimal getUnitPrice() {

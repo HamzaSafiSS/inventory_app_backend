@@ -299,7 +299,7 @@ public class SalesOrderEntity extends TenantScopedEntity {
     }
 
     public void cancel(UUID actorUserId, String reason, Instant now) {
-        if (this.status == OrderStatus.DISPATCHED) {
+        if (this.status == OrderStatus.DISPATCHED || this.status == OrderStatus.PARTIALLY_DISPATCHED) {
             throw new BusinessRuleException(
                     "CANNOT_CANCEL_DISPATCHED_ORDER",
                     "Dispatched orders cannot be cancelled through ordinary cancellation"
@@ -314,20 +314,39 @@ public class SalesOrderEntity extends TenantScopedEntity {
         this.cancellationReason = reason;
     }
 
+    public void markProcessing() {
+        if (this.status == OrderStatus.CONFIRMED) {
+            this.status = OrderStatus.PROCESSING;
+        } else if (this.status != OrderStatus.PROCESSING && this.status != OrderStatus.PARTIALLY_DISPATCHED) {
+            throw new BusinessRuleException(
+                    "ORDER_NOT_ELIGIBLE_FOR_FULFILLMENT",
+                    "Only CONFIRMED, PROCESSING, or PARTIALLY_DISPATCHED orders can enter fulfillment"
+            );
+        }
+    }
+
     public void markExpired() {
         if (this.status == OrderStatus.CONFIRMED) {
             this.status = OrderStatus.EXPIRED;
         }
     }
 
-    public void markDispatched() {
-        if (this.status != OrderStatus.CONFIRMED) {
+    public void applyDispatchProgress(boolean allItemsFullyDispatched) {
+        if (this.status != OrderStatus.CONFIRMED
+                && this.status != OrderStatus.PROCESSING
+                && this.status != OrderStatus.PARTIALLY_DISPATCHED) {
             throw new BusinessRuleException(
                     "INVALID_ORDER_TRANSITION",
-                    "Only CONFIRMED orders can transition to DISPATCHED"
+                    "Order in status " + this.status + " cannot be dispatched"
             );
         }
-        this.status = OrderStatus.DISPATCHED;
+        this.status = allItemsFullyDispatched
+                ? OrderStatus.DISPATCHED
+                : OrderStatus.PARTIALLY_DISPATCHED;
+    }
+
+    public void markDispatched() {
+        applyDispatchProgress(true);
     }
 
     public void applyPaymentAllocation(BigDecimal rawAmount) {

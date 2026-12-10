@@ -663,7 +663,7 @@ class JpaInventoryOperationsHandler {
         LocalDate consumedExpiryDate = null;
 
         if (reservation != null) {
-            consumeReservationItemsForDispatch(
+            InventoryBatchEntity primaryReservedBatch = consumeReservationItemsForDispatch(
                     companyId,
                     reservation,
                     reservationItems,
@@ -673,6 +673,11 @@ class JpaInventoryOperationsHandler {
                     qty,
                     today
             );
+            if (primaryReservedBatch != null) {
+                consumedBatchId = primaryReservedBatch.getId();
+                consumedBatchNumber = primaryReservedBatch.getBatchNumber();
+                consumedExpiryDate = primaryReservedBatch.getExpiryDate();
+            }
         } else if (tracking.batchTrackingEnabled()) {
             InventoryBatchEntity primaryBatch = consumeBatchesForUnreservedDispatch(
                     companyId, command.warehouseId(), command.productVariantId(), command.batchId(), qty, today
@@ -1089,7 +1094,7 @@ class JpaInventoryOperationsHandler {
         }
     }
 
-    private void consumeReservationItemsForDispatch(
+    private InventoryBatchEntity consumeReservationItemsForDispatch(
             UUID companyId,
             StockReservationEntity reservation,
             List<StockReservationItemEntity> reservationItems,
@@ -1100,6 +1105,7 @@ class JpaInventoryOperationsHandler {
             LocalDate today
     ) {
         BigDecimal remaining = MoneyConstants.normalizeStorageAmount(qty);
+        InventoryBatchEntity firstBatch = null;
         for (StockReservationItemEntity item : reservationItems) {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
                 break;
@@ -1122,7 +1128,10 @@ class JpaInventoryOperationsHandler {
                         item.getBatchId(), companyId, warehouseId, variantId
                 ).orElseThrow(() -> new ResourceNotFoundException("InventoryBatch", item.getBatchId()));
                 batch.dispatchReservedOrAvailable(take, take, today);
-                batchRepository.save(batch);
+                InventoryBatchEntity savedBatch = batchRepository.save(batch);
+                if (firstBatch == null) {
+                    firstBatch = savedBatch;
+                }
             }
             remaining = MoneyConstants.normalizeStorageAmount(remaining.subtract(take));
         }
@@ -1136,6 +1145,25 @@ class JpaInventoryOperationsHandler {
                 .allMatch(i -> i.remainingReservedQuantity().compareTo(BigDecimal.ZERO) == 0);
         reservation.updateFulfillmentProgress(allFulfilled);
         reservationRepository.save(reservation);
+        return firstBatch;
+    }
+
+    @Transactional(readOnly = true)
+    Optional<UUID> findBatchIdByNumber(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            String batchNumber
+    ) {
+        String trimmed = helper.trimToNull(batchNumber);
+        if (trimmed == null) {
+            return Optional.empty();
+        }
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        return batchRepository
+                .findByCompanyIdAndWarehouseIdAndProductVariantIdAndBatchNumberIgnoreCase(
+                        companyId, warehouseId, productVariantId, trimmed)
+                .map(InventoryBatchEntity::getId);
     }
 
     private InventoryBatchEntity consumeBatchesForUnreservedDispatch(

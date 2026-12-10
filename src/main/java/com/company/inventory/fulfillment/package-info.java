@@ -1,6 +1,4 @@
 /**
- * Fulfillment module: picking tasks, packing records, and dispatch coordination with Inventory and Costing.
- * Planned for Phase 11.
+ * Order Fulfillment module: picking tasks, packing records, and dispatch coordination with Inventory and Costing.
  */
 package com.company.inventory.fulfillment;
-

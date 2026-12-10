@@ -37,6 +37,13 @@ public interface InventoryOperationsPort {
 
     Optional<ReservationView> findReservation(UUID companyId, UUID reservationId);
 
+    Optional<UUID> findBatchIdByNumber(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            String batchNumber
+    );
+
     AvailabilityView checkAvailability(UUID companyId, UUID warehouseId, UUID productVariantId);
 
     record ReceiveStockCommand(

@@ -47,6 +47,9 @@ public class SalesOrderItemEntity extends TenantScopedEntity {
     @Column(name = "delivered_quantity", nullable = false, precision = MoneyConstants.DATABASE_PRECISION, scale = MoneyConstants.DATABASE_SCALE)
     private BigDecimal deliveredQuantity;
 
+    @Column(name = "returned_quantity", nullable = false, precision = MoneyConstants.DATABASE_PRECISION, scale = MoneyConstants.DATABASE_SCALE)
+    private BigDecimal returnedQuantity;
+
     @Column(name = "unit_price", nullable = false, precision = MoneyConstants.DATABASE_PRECISION, scale = MoneyConstants.DATABASE_SCALE)
     private BigDecimal unitPrice;
 
@@ -105,6 +108,7 @@ public class SalesOrderItemEntity extends TenantScopedEntity {
         this.orderedQuantity = qty;
         this.dispatchedQuantity = MoneyConstants.normalizeStorageAmount(BigDecimal.ZERO);
         this.deliveredQuantity = MoneyConstants.normalizeStorageAmount(BigDecimal.ZERO);
+        this.returnedQuantity = MoneyConstants.normalizeStorageAmount(BigDecimal.ZERO);
         this.unitPrice = price;
         this.lineSubtotal = MoneyConstants.normalizeStorageAmount(qty.multiply(price));
         this.discountType = discountType != null ? discountType : DiscountType.NONE;
@@ -171,6 +175,30 @@ public class SalesOrderItemEntity extends TenantScopedEntity {
 
     public BigDecimal getDeliveredQuantity() {
         return deliveredQuantity;
+    }
+
+    public BigDecimal getReturnedQuantity() {
+        return returnedQuantity;
+    }
+
+    public BigDecimal remainingReturnableQuantity() {
+        return MoneyConstants.normalizeStorageAmount(dispatchedQuantity.subtract(returnedQuantity).max(BigDecimal.ZERO));
+    }
+
+    public void applyReturned(BigDecimal rawQty) {
+        BigDecimal qty = MoneyConstants.normalizeStorageAmount(rawQty);
+        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Returned quantity must be greater than zero");
+        }
+        BigDecimal rem = remainingReturnableQuantity();
+        if (qty.compareTo(rem) > 0) {
+            throw new BusinessRuleException(
+                    "RETURN_QUANTITY_EXCEEDS_DISPATCHED",
+                    "Returned quantity (" + qty + ") exceeds remaining returnable dispatched quantity (" + rem
+                            + ") for SKU " + skuSnapshot
+            );
+        }
+        this.returnedQuantity = MoneyConstants.normalizeStorageAmount(this.returnedQuantity.add(qty));
     }
 
     public BigDecimal remainingDispatchQuantity() {

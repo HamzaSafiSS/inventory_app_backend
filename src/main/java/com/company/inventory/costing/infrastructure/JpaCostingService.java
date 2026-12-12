@@ -207,6 +207,35 @@ class JpaCostingService implements CostingPort {
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<UUID> findSingleConsumedCostLayerId(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            String referenceType,
+            UUID referenceId
+    ) {
+        if (referenceType == null || referenceId == null) {
+            return Optional.empty();
+        }
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        List<CostTransactionEntity> consumptions =
+                transactionRepository.findAllByCompanyIdAndWarehouseIdAndProductVariantIdAndReferenceTypeAndReferenceIdAndTransactionType(
+                        companyId,
+                        warehouseId,
+                        productVariantId,
+                        referenceType,
+                        referenceId,
+                        CostTransactionType.FIFO_CONSUMPTION
+                );
+        List<UUID> distinctLayers = consumptions.stream()
+                .map(CostTransactionEntity::getCostLayerId)
+                .distinct()
+                .toList();
+        return distinctLayers.size() == 1 ? Optional.of(distinctLayers.get(0)) : Optional.empty();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public PagedResponse<CostLayerView> listCostLayers(
             AuthenticatedPrincipal principal,
             UUID warehouseId,

@@ -20,7 +20,9 @@ import com.company.inventory.costing.application.CostingPort.FifoConsumptionResu
 import com.company.inventory.inventory.application.InventoryOperationsPort.AvailabilityView;
 import com.company.inventory.inventory.application.InventoryOperationsPort.DispatchStockCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.MovementView;
+import com.company.inventory.inventory.application.InventoryOperationsPort.OriginalDispatchCostView;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveInspectedGoodsCommand;
+import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveReturnedGoodsCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveStockCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationLineInput;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationView;
@@ -46,6 +48,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -67,6 +70,7 @@ class JpaInventoryOperationsHandler {
     private final InventorySerialItemRepository serialRepository;
     private final StockReservationRepository reservationRepository;
     private final StockReservationItemRepository reservationItemRepository;
+    private final InventoryMovementRepository movementRepository;
     private final InventorySupportHelper helper;
     private final CostingPort costingPort;
     private final CatalogLookupPort catalogLookupPort;
@@ -82,6 +86,7 @@ class JpaInventoryOperationsHandler {
             InventorySerialItemRepository serialRepository,
             StockReservationRepository reservationRepository,
             StockReservationItemRepository reservationItemRepository,
+            InventoryMovementRepository movementRepository,
             InventorySupportHelper helper,
             CostingPort costingPort,
             CatalogLookupPort catalogLookupPort,
@@ -96,6 +101,7 @@ class JpaInventoryOperationsHandler {
         this.serialRepository = serialRepository;
         this.reservationRepository = reservationRepository;
         this.reservationItemRepository = reservationItemRepository;
+        this.movementRepository = movementRepository;
         this.helper = helper;
         this.costingPort = costingPort;
         this.catalogLookupPort = catalogLookupPort;
@@ -140,6 +146,60 @@ class JpaInventoryOperationsHandler {
 
     @Transactional
     MovementView receiveInspectedGoods(ReceiveInspectedGoodsCommand command) {
+        return performInspectedReceipt(
+                command,
+                "GOODS_RECEIPT",
+                null,
+                null,
+                MovementType.RECEIPT,
+                "INVENTORY_STOCK_RECEIVED"
+        );
+    }
+
+    @Transactional
+    MovementView receiveReturnedGoods(ReceiveReturnedGoodsCommand command) {
+        ReceiveInspectedGoodsCommand inspected = new ReceiveInspectedGoodsCommand(
+                command.companyId(),
+                command.warehouseId(),
+                command.productVariantId(),
+                command.acceptedQuantity(),
+                command.damagedQuantity(),
+                command.quarantinedQuantity(),
+                command.unitCost(),
+                command.currency(),
+                "RETURN_RESTOCK",
+                command.batchNumber(),
+                command.manufactureDate(),
+                command.expiryDate(),
+                command.acceptedSerialNumbers(),
+                command.damagedSerialNumbers(),
+                command.quarantinedSerialNumbers(),
+                "RETURN_REQUEST",
+                command.referenceId(),
+                command.referenceCode(),
+                command.reason(),
+                command.actorUserId(),
+                command.actorType(),
+                command.ipAddress()
+        );
+        return performInspectedReceipt(
+                inspected,
+                "RETURN_RESTOCK",
+                command.originCostLayerId(),
+                command.costSourceReferenceId(),
+                MovementType.RETURN_RECEIPT,
+                "INVENTORY_RETURN_RESTOCKED"
+        );
+    }
+
+    private MovementView performInspectedReceipt(
+            ReceiveInspectedGoodsCommand command,
+            String defaultCostSourceType,
+            UUID originCostLayerId,
+            UUID costSourceReferenceId,
+            MovementType primaryMovementType,
+            String auditAction
+    ) {
         UUID companyId = command.companyId();
         CompanyView company = companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
@@ -214,14 +274,14 @@ class JpaInventoryOperationsHandler {
         Instant now = Instant.now();
         String costSourceType = command.costSourceType() != null && !command.costSourceType().isBlank()
                 ? command.costSourceType()
-                : "GOODS_RECEIPT";
+                : defaultCostSourceType;
         BigDecimal totalCost = MoneyConstants.normalizeStorageAmount(totalQty.multiply(command.unitCost()));
 
         InventoryMovementEntity movement = helper.recordMovement(
                 companyId,
                 command.warehouseId(),
                 command.productVariantId(),
-                MovementType.RECEIPT,
+                primaryMovementType,
                 totalQty,
                 beforeOnHand,
                 balance.getOnHandQuantity(),
@@ -305,9 +365,9 @@ class JpaInventoryOperationsHandler {
                 command.productVariantId(),
                 batch != null ? batch.getId() : null,
                 costSourceType,
-                command.referenceId(),
+                costSourceReferenceId != null ? costSourceReferenceId : command.referenceId(),
                 helper.trimToNull(command.referenceCode()),
-                null,
+                originCostLayerId,
                 null,
                 movement.getId(),
                 command.unitCost(),
@@ -350,7 +410,7 @@ class JpaInventoryOperationsHandler {
                 companyId,
                 "InventoryBalance",
                 balance.getId(),
-                "INVENTORY_STOCK_RECEIVED",
+                auditAction,
                 Map.of(
                         "warehouseId", command.warehouseId(),
                         "productVariantId", command.productVariantId(),
@@ -365,7 +425,7 @@ class JpaInventoryOperationsHandler {
                 companyId,
                 command.actorUserId(),
                 command.actorType() != null ? command.actorType() : "INTERNAL_USER",
-                "INVENTORY_STOCK_RECEIVED",
+                auditAction,
                 "InventoryMovement",
                 movement.getId(),
                 null,
@@ -781,6 +841,62 @@ class JpaInventoryOperationsHandler {
                 tracking.expiryTrackingEnabled(),
                 helper.todayUtc()
         );
+    }
+
+    @Transactional(readOnly = true)
+    Optional<OriginalDispatchCostView> findOriginalDispatchCost(
+            UUID companyId,
+            UUID salesOrderId,
+            UUID warehouseId,
+            UUID productVariantId
+    ) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        List<InventoryMovementEntity> dispatches =
+                movementRepository.findAllByCompanyIdAndWarehouseIdAndProductVariantIdAndMovementTypeAndReferenceTypeAndReferenceId(
+                        companyId,
+                        warehouseId,
+                        productVariantId,
+                        MovementType.DISPATCH,
+                        "SALES_ORDER",
+                        salesOrderId
+                );
+        BigDecimal totalQuantity = BigDecimal.ZERO;
+        BigDecimal totalCost = BigDecimal.ZERO;
+        String currency = null;
+        for (InventoryMovementEntity movement : dispatches) {
+            if (movement.getQuantity() == null) {
+                continue;
+            }
+            totalQuantity = totalQuantity.add(movement.getQuantity());
+            if (movement.getTotalCost() != null) {
+                totalCost = totalCost.add(movement.getTotalCost());
+            }
+            if (currency == null) {
+                currency = movement.getCurrency();
+            }
+        }
+        if (totalQuantity.compareTo(BigDecimal.ZERO) <= 0) {
+            return Optional.empty();
+        }
+        BigDecimal unitCost = totalCost.divide(totalQuantity, MoneyConstants.DATABASE_SCALE, RoundingMode.HALF_UP);
+        UUID originCostLayerId = costingPort.findSingleConsumedCostLayerId(
+                companyId,
+                warehouseId,
+                productVariantId,
+                "SALES_ORDER",
+                salesOrderId
+        ).orElse(null);
+        return Optional.of(new OriginalDispatchCostView(
+                companyId,
+                salesOrderId,
+                warehouseId,
+                productVariantId,
+                MoneyConstants.normalizeStorageAmount(totalQuantity),
+                MoneyConstants.normalizeStorageAmount(totalCost),
+                MoneyConstants.normalizeStorageAmount(unitCost),
+                currency != null ? currency : MoneyConstants.DEFAULT_CURRENCY_CODE,
+                originCostLayerId
+        ));
     }
 
     private ReservationView releaseReservationItemsInternal(

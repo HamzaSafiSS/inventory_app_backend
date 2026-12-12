@@ -172,6 +172,23 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
         return operationsHandler.checkAvailability(companyId, warehouseId, productVariantId);
     }
 
+    @Override
+    @Transactional
+    public MovementView receiveReturnedGoods(ReceiveReturnedGoodsCommand command) {
+        return operationsHandler.receiveReturnedGoods(command);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<OriginalDispatchCostView> findOriginalDispatchCost(
+            UUID companyId,
+            UUID salesOrderId,
+            UUID warehouseId,
+            UUID productVariantId
+    ) {
+        return operationsHandler.findOriginalDispatchCost(companyId, salesOrderId, warehouseId, productVariantId);
+    }
+
     // InventoryService
     @Override
     @Transactional(readOnly = true)

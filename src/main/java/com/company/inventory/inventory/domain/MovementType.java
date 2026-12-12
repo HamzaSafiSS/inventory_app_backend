@@ -14,6 +14,7 @@ public enum MovementType {
     COUNT_VARIANCE_OUT,
     TRANSFER_OUT,
     TRANSFER_IN,
-    TRANSFER_LOSS
+    TRANSFER_LOSS,
+    RETURN_RECEIPT
 }
 

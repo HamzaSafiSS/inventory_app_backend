@@ -24,6 +24,19 @@ public interface CostingPort {
 
     Optional<BigDecimal> findLatestUnitCost(UUID companyId, UUID warehouseId, UUID productVariantId);
 
+    /**
+     * Resolves the single FIFO cost layer consumed by movements matching the supplied reference.
+     * Returns an empty result when zero or more than one layer was consumed, so callers preserve
+     * origin lineage only when it is unambiguous.
+     */
+    Optional<UUID> findSingleConsumedCostLayerId(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            String referenceType,
+            UUID referenceId
+    );
+
     PagedResponse<CostLayerView> listCostLayers(
             AuthenticatedPrincipal principal,
             UUID warehouseId,

@@ -46,6 +46,26 @@ public interface InventoryOperationsPort {
 
     AvailabilityView checkAvailability(UUID companyId, UUID warehouseId, UUID productVariantId);
 
+    /**
+     * Receives inspected returned goods into the receiving warehouse, recording a
+     * {@code RETURN_RECEIPT} movement and creating a {@code RETURN_RESTOCK} FIFO layer at the
+     * original consumed acquisition cost. Damaged and quarantined quantities stay unavailable
+     * for sale.
+     */
+    MovementView receiveReturnedGoods(ReceiveReturnedGoodsCommand command);
+
+    /**
+     * Resolves the original consumed acquisition cost of the goods dispatched for a sales order
+     * line, derived from the recorded {@code DISPATCH} movements. Used to restock returns at the
+     * original cost rather than the current replacement cost.
+     */
+    Optional<OriginalDispatchCostView> findOriginalDispatchCost(
+            UUID companyId,
+            UUID salesOrderId,
+            UUID warehouseId,
+            UUID productVariantId
+    );
+
     record ReceiveStockCommand(
             UUID companyId,
             UUID warehouseId,
@@ -91,6 +111,45 @@ public interface InventoryOperationsPort {
             UUID actorUserId,
             String actorType,
             String ipAddress
+    ) {
+    }
+
+    record ReceiveReturnedGoodsCommand(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            BigDecimal acceptedQuantity,
+            BigDecimal damagedQuantity,
+            BigDecimal quarantinedQuantity,
+            BigDecimal unitCost,
+            String currency,
+            UUID originCostLayerId,
+            UUID costSourceReferenceId,
+            String batchNumber,
+            LocalDate manufactureDate,
+            LocalDate expiryDate,
+            List<String> acceptedSerialNumbers,
+            List<String> damagedSerialNumbers,
+            List<String> quarantinedSerialNumbers,
+            UUID referenceId,
+            String referenceCode,
+            String reason,
+            UUID actorUserId,
+            String actorType,
+            String ipAddress
+    ) {
+    }
+
+    record OriginalDispatchCostView(
+            UUID companyId,
+            UUID salesOrderId,
+            UUID warehouseId,
+            UUID productVariantId,
+            BigDecimal dispatchedQuantity,
+            BigDecimal totalCost,
+            BigDecimal unitCost,
+            String currency,
+            UUID originCostLayerId
     ) {
     }
 

@@ -22,6 +22,7 @@ import com.company.inventory.inventory.application.InventoryOperationsPort.Avail
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationLineInput;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationView;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReserveStockCommand;
+import com.company.inventory.order.application.OrderMaintenancePort;
 import com.company.inventory.order.application.SalesOrderService;
 import com.company.inventory.order.domain.CompanyOrderTaxPolicyEntity;
 import com.company.inventory.order.domain.DiscountType;
@@ -58,7 +59,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
-class JpaSalesOrderService implements SalesOrderService {
+class JpaSalesOrderService implements SalesOrderService, OrderMaintenancePort {
 
     private static final String CUSTOMER_PORTAL_TYPE = "CUSTOMER_PORTAL";
 
@@ -481,11 +482,31 @@ class JpaSalesOrderService implements SalesOrderService {
     @Transactional
     public int expireStaleOnlineOrders(AuthenticatedPrincipal principal, String ipAddress) {
         UUID companyId = helper.requireCompanyId(principal);
+        return expireStaleOnlineOrdersInternal(companyId, principal.principalId(), principal.actorType(), ipAddress);
+    }
+
+    @Override
+    @Transactional
+    public int expireStaleOnlineOrdersForCompany(UUID companyId, UUID actorUserId, String actorType) {
+        return expireStaleOnlineOrdersInternal(
+                companyId,
+                actorUserId,
+                actorType == null || actorType.isBlank() ? "SYSTEM" : actorType,
+                null
+        );
+    }
+
+    private int expireStaleOnlineOrdersInternal(
+            UUID companyId,
+            UUID actorUserId,
+            String actorType,
+            String ipAddress
+    ) {
         companyManagementPort.requireActiveCompany(companyId);
         tenantContextPort.applyTransactionTenantContext(companyId);
 
         List<UUID> expiredOrderIds = inventoryOperationsPort.expireStaleOrderReservations(
-                companyId, principal.principalId(), principal.actorType()
+                companyId, actorUserId, actorType
         );
         if (expiredOrderIds.isEmpty()) {
             return 0;
@@ -499,10 +520,10 @@ class JpaSalesOrderService implements SalesOrderService {
                 orderRepository.save(order);
                 helper.recordStatusHistory(
                         companyId, order.getId(), OrderStatus.CONFIRMED, OrderStatus.EXPIRED,
-                        "Online reservation expired", principal.principalId(), principal.actorType(), now
+                        "Online reservation expired", actorUserId, actorType, now
                 );
                 auditEventPublisher.record(AuditEventRequest.success(
-                        companyId, principal.principalId(), principal.actorType(),
+                        companyId, actorUserId, actorType,
                         "SALES_ORDER_EXPIRED", "SalesOrder", order.getId(),
                         null, Map.of("orderNumber", order.getOrderNumber()), ipAddress
                 ));
@@ -754,7 +775,8 @@ class JpaSalesOrderService implements SalesOrderService {
         );
         outboxEventPublisher.publish(new OutboxEventRequest(
                 companyId, "SalesOrder", order.getId(), "ORDER_CONFIRMED",
-                Map.of("orderId", order.getId(), "orderNumber", order.getOrderNumber(), "reservationId", reservation.id())
+                Map.of("orderId", order.getId(), "orderNumber", order.getOrderNumber(),
+                        "reservationId", reservation.id(), "customerId", order.getCustomerId())
         ));
         auditEventPublisher.record(AuditEventRequest.success(
                 companyId, actorUserId, actorType,
@@ -803,7 +825,8 @@ class JpaSalesOrderService implements SalesOrderService {
         );
         outboxEventPublisher.publish(new OutboxEventRequest(
                 companyId, "SalesOrder", order.getId(), "ORDER_CANCELLED",
-                Map.of("orderId", order.getId(), "orderNumber", order.getOrderNumber())
+                Map.of("orderId", order.getId(), "orderNumber", order.getOrderNumber(),
+                        "customerId", order.getCustomerId())
         ));
         auditEventPublisher.record(AuditEventRequest.success(
                 companyId, actorUserId, actorType,

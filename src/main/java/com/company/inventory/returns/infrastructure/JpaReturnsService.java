@@ -290,6 +290,7 @@ class JpaReturnsService implements ReturnsService {
         publishReturnEvent(companyId, request, "RETURN_REQUESTED", Map.of(
                 "returnNumber", request.getReturnNumber(),
                 "salesOrderId", request.getSalesOrderId(),
+                "customerId", request.getCustomerId(),
                 "status", request.getReturnStatus().name(),
                 "itemCount", items.size()
         ), principal, ipAddress);
@@ -324,6 +325,7 @@ class JpaReturnsService implements ReturnsService {
         publishReturnEvent(companyId, request, "RETURN_APPROVED", Map.of(
                 "returnNumber", request.getReturnNumber(),
                 "salesOrderId", request.getSalesOrderId(),
+                "customerId", request.getCustomerId(),
                 "status", request.getReturnStatus().name()
         ), principal, ipAddress);
         return loadDetail(principal, companyId, request);
@@ -351,6 +353,7 @@ class JpaReturnsService implements ReturnsService {
         publishReturnEvent(companyId, request, "RETURN_REJECTED", Map.of(
                 "returnNumber", request.getReturnNumber(),
                 "salesOrderId", request.getSalesOrderId(),
+                "customerId", request.getCustomerId(),
                 "status", request.getReturnStatus().name(),
                 "reason", command.reason().trim()
         ), principal, ipAddress);
@@ -522,6 +525,7 @@ class JpaReturnsService implements ReturnsService {
         publishReturnEvent(companyId, request, "RETURN_INSPECTED", Map.of(
                 "returnNumber", request.getReturnNumber(),
                 "salesOrderId", request.getSalesOrderId(),
+                "customerId", request.getCustomerId(),
                 "status", request.getReturnStatus().name(),
                 "inspectedItemCount", updatedItems.size()
         ), principal, ipAddress);
@@ -808,6 +812,8 @@ class JpaReturnsService implements ReturnsService {
                 Map.of(
                         "refundReference", refund.getRefundReference(),
                         "returnRequestId", request.getId(),
+                        "salesOrderId", request.getSalesOrderId(),
+                        "customerId", request.getCustomerId(),
                         "refundAmount", refund.getRefundAmount(),
                         "status", refund.getRefundStatus().name()
                 )

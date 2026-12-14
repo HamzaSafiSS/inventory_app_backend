@@ -422,8 +422,11 @@ class JpaDeliveryService implements DeliveryService {
                 now
         );
         outboxEventPublisher.publish(new OutboxEventRequest(
-                companyId, "Delivery", delivery.getId(), "DELIVERY_STATUS_UPDATED",
-                Map.of("deliveryId", delivery.getId(), "status", delivery.getDeliveryStatus().name())
+                companyId, "Delivery", delivery.getId(), "DELIVERY_STARTED",
+                Map.of("deliveryId", delivery.getId(),
+                        "deliveryNumber", delivery.getDeliveryNumber(),
+                        "status", delivery.getDeliveryStatus().name(),
+                        "salesOrderId", delivery.getSalesOrderId())
         ));
         auditEventPublisher.record(AuditEventRequest.success(
                 companyId, principal.principalId(), principal.actorType(),
@@ -696,8 +699,10 @@ class JpaDeliveryService implements DeliveryService {
                 companyId, "Delivery", delivery.getId(), "DELIVERY_FAILED",
                 Map.of(
                         "deliveryId", delivery.getId(),
+                        "deliveryNumber", delivery.getDeliveryNumber(),
                         "deliveryStatus", delivery.getDeliveryStatus().name(),
-                        "failureReason", delivery.getFailureReason()
+                        "failureReason", delivery.getFailureReason(),
+                        "salesOrderId", delivery.getSalesOrderId()
                 )
         ));
         auditEventPublisher.record(AuditEventRequest.success(

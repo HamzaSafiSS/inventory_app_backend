@@ -212,6 +212,13 @@ class JpaCompanyManagementService implements CompanyManagementPort {
 
     @Override
     @Transactional(readOnly = true)
+    public List<UUID> findActiveCompanyIds() {
+        tenantContextPort.applyTransactionRlsScope("PLATFORM_ADMIN");
+        return companyRepository.findIdsByStatus(CompanyStatus.ACTIVE);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public InventoryPolicySnapshot getInventoryPolicyForCompany(UUID companyId) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         return policyRepository.findByCompanyId(companyId)

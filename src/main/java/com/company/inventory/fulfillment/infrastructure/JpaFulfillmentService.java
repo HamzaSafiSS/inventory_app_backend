@@ -770,7 +770,9 @@ class JpaFulfillmentService implements FulfillmentService {
         );
         outboxEventPublisher.publish(new OutboxEventRequest(
                 companyId, "Fulfillment", fulfillment.getId(), "FULFILLMENT_PACKED",
-                Map.of("fulfillmentId", fulfillment.getId(), "status", fulfillment.getStatus().name(), "packageReference", packageRef)
+                Map.of("fulfillmentId", fulfillment.getId(),
+                        "fulfillmentNumber", fulfillment.getFulfillmentNumber(),
+                        "status", fulfillment.getStatus().name(), "packageReference", packageRef)
         ));
         auditEventPublisher.record(AuditEventRequest.success(
                 companyId, principal.principalId(), principal.actorType(),

@@ -53,6 +53,12 @@ public class OutboxEventEntity extends BaseEntity {
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
 
+    @Column(name = "locked_at")
+    private Instant lockedAt;
+
+    @Column(name = "locked_by", length = 100)
+    private String lockedBy;
+
     protected OutboxEventEntity() {
     }
 
@@ -118,6 +124,47 @@ public class OutboxEventEntity extends BaseEntity {
 
     public String getLastError() {
         return lastError;
+    }
+
+    public Instant getLockedAt() {
+        return lockedAt;
+    }
+
+    public String getLockedBy() {
+        return lockedBy;
+    }
+
+    public void beginProcessing(String workerId, Instant now) {
+        this.status = OutboxEventStatus.PROCESSING;
+        this.attemptCount = this.attemptCount + 1;
+        this.lockedAt = now;
+        this.lockedBy = workerId;
+    }
+
+    public void markProcessed(Instant now) {
+        this.status = OutboxEventStatus.PROCESSED;
+        this.processedAt = now;
+        this.lockedAt = null;
+        this.lockedBy = null;
+        this.lastError = null;
+    }
+
+    public void recordFailure(String error, boolean exhausted, Instant nextAttemptAt, Instant now) {
+        this.status = exhausted ? OutboxEventStatus.FAILED : OutboxEventStatus.PENDING;
+        this.lastError = truncate(error);
+        this.lockedAt = null;
+        this.lockedBy = null;
+        this.nextAttemptAt = nextAttemptAt != null ? nextAttemptAt : now;
+        if (exhausted) {
+            this.processedAt = now;
+        }
+    }
+
+    private static String truncate(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= 2000 ? value : value.substring(0, 2000);
     }
 }
 

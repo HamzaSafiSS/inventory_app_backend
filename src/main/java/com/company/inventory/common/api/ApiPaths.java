@@ -42,6 +42,14 @@ public final class ApiPaths {
     public static final String DELIVERIES_BASE = BASE_V1 + "/deliveries";
     public static final String RETURNS_BASE = BASE_V1 + "/returns";
     public static final String REFUNDS_BASE = BASE_V1 + "/refunds";
+    public static final String NOTIFICATIONS_BASE = BASE_V1 + "/notifications";
+    public static final String NOTIFICATION_PREFERENCES_BASE = BASE_V1 + "/notification-preferences";
+    public static final String CUSTOMER_PORTAL_NOTIFICATIONS_BASE = CUSTOMER_PORTAL_BASE + "/notifications";
+    public static final String ADMIN_NOTIFICATIONS_BASE = BASE_V1 + "/admin/notifications";
+    public static final String ADMIN_BACKGROUND_JOBS_BASE = BASE_V1 + "/admin/background-jobs";
+    public static final String ADMIN_OUTBOX_EVENTS_BASE = BASE_V1 + "/admin/outbox-events";
+    public static final String PLATFORM_BACKGROUND_JOBS_BASE = PLATFORM_BASE + "/background-jobs";
+    public static final String PLATFORM_OUTBOX_EVENTS_BASE = PLATFORM_BASE + "/outbox-events";
 
     private ApiPaths() {
     }

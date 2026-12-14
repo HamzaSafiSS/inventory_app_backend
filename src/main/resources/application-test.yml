@@ -21,6 +21,15 @@ logging:
 app:
   open-api:
     enabled: false
+  background:
+    scheduling-enabled: false
+    monitoring:
+      enabled: false
+    maintenance:
+      enabled: false
+  notifications:
+    email:
+      provider: logging
   security:
     jwt:
       secret: ${TEST_JWT_SECRET:test-only-jwt-signing-secret-with-more-than-sixty-four-bytes-of-entropy!}

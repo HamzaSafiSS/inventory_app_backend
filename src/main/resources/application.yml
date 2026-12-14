@@ -94,3 +94,42 @@ app:
       account-activation-minutes: 1440
       employee-invitation-minutes: 4320
       super-admin-support-grant-minutes: 30
+  background:
+    scheduling-enabled: ${BACKGROUND_SCHEDULING_ENABLED:true}
+    outbox:
+      enabled: ${BACKGROUND_OUTBOX_ENABLED:true}
+      batch-size: ${BACKGROUND_OUTBOX_BATCH_SIZE:50}
+      fixed-delay: ${BACKGROUND_OUTBOX_FIXED_DELAY:5s}
+      max-attempts: ${BACKGROUND_OUTBOX_MAX_ATTEMPTS:5}
+      initial-delay: 30s
+      multiplier: 4.0
+      max-delay: 30m
+      stale-timeout: 5m
+    jobs:
+      enabled: ${BACKGROUND_JOBS_ENABLED:true}
+      batch-size: ${BACKGROUND_JOBS_BATCH_SIZE:25}
+      fixed-delay: ${BACKGROUND_JOBS_FIXED_DELAY:5s}
+      max-attempts: ${BACKGROUND_JOBS_MAX_ATTEMPTS:5}
+      initial-delay: 30s
+      multiplier: 4.0
+      max-delay: 30m
+      stale-timeout: 5m
+    monitoring:
+      enabled: ${BACKGROUND_MONITORING_ENABLED:true}
+      fixed-delay: ${BACKGROUND_MONITORING_FIXED_DELAY:1m}
+      alert-cooldown: 15m
+      job-backlog-threshold: ${BACKGROUND_JOB_BACKLOG_THRESHOLD:100}
+      outbox-delay-threshold: 5m
+      long-running-job-threshold: 2m
+      repeated-notification-failure-threshold: 10
+      notification-failure-lookback: 15m
+    maintenance:
+      enabled: ${BACKGROUND_MAINTENANCE_ENABLED:true}
+      fixed-delay: ${BACKGROUND_MAINTENANCE_FIXED_DELAY:5m}
+      lock-lease: 2m
+      idempotency-cleanup-interval: 1h
+      idempotency-retention-grace: 1h
+      reservation-expiry-interval: 5m
+  notifications:
+    email:
+      provider: ${NOTIFICATION_EMAIL_PROVIDER:logging}

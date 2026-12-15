@@ -8,6 +8,9 @@ import com.company.inventory.common.exception.BusinessRuleException;
 import com.company.inventory.common.exception.ForbiddenException;
 import com.company.inventory.procurement.application.GoodsReceiptService.GoodsReceiptItemView;
 import com.company.inventory.procurement.application.GoodsReceiptService.GoodsReceiptView;
+import com.company.inventory.procurement.application.GoodsReceiptService.ReceivablePurchaseOrderDetailView;
+import com.company.inventory.procurement.application.GoodsReceiptService.ReceivablePurchaseOrderItemView;
+import com.company.inventory.procurement.application.GoodsReceiptService.ReceivablePurchaseOrderView;
 import com.company.inventory.procurement.application.ProcurementPolicyService.ProcurementPolicyView;
 import com.company.inventory.procurement.application.PurchaseOrderService.PurchaseOrderDetailView;
 import com.company.inventory.procurement.application.PurchaseOrderService.PurchaseOrderItemView;
@@ -366,6 +369,14 @@ class ProcurementSupportHelper {
     }
 
     GoodsReceiptView toReceiptView(GoodsReceiptEntity receipt, List<GoodsReceiptItemEntity> items) {
+        return toReceiptView(receipt, items, true);
+    }
+
+    GoodsReceiptView toReceiptView(
+            GoodsReceiptEntity receipt,
+            List<GoodsReceiptItemEntity> items,
+            boolean includeCost
+    ) {
         return new GoodsReceiptView(
                 receipt.getId(),
                 receipt.getCompanyId(),
@@ -379,12 +390,12 @@ class ProcurementSupportHelper {
                 receipt.getReceivedAt(),
                 receipt.getInspectionStatus().name(),
                 receipt.getNotes(),
-                items.stream().map(this::toReceiptItemView).toList(),
+                items.stream().map(item -> toReceiptItemView(item, includeCost)).toList(),
                 receipt.getCreatedAt()
         );
     }
 
-    private GoodsReceiptItemView toReceiptItemView(GoodsReceiptItemEntity item) {
+    private GoodsReceiptItemView toReceiptItemView(GoodsReceiptItemEntity item, boolean includeCost) {
         return new GoodsReceiptItemView(
                 item.getId(),
                 item.getPurchaseOrderItemId(),
@@ -394,7 +405,7 @@ class ProcurementSupportHelper {
                 item.getQuarantinedQuantity(),
                 item.getRejectedQuantity(),
                 item.getShortDeliveredQuantity(),
-                item.getUnitCost(),
+                includeCost ? item.getUnitCost() : null,
                 item.getCurrency(),
                 item.getBatchNumber(),
                 item.getManufactureDate(),
@@ -405,6 +416,58 @@ class ProcurementSupportHelper {
                 item.getInspectionOutcome().name(),
                 item.getDiscrepancyReason(),
                 item.getInventoryMovementId()
+        );
+    }
+
+    ReceivablePurchaseOrderView toReceivableOrderView(PurchaseOrderEntity entity) {
+        return new ReceivablePurchaseOrderView(
+                entity.getId(),
+                entity.getCompanyId(),
+                entity.getPoNumber(),
+                entity.getSupplierId(),
+                entity.getWarehouseId(),
+                entity.getSupplierCodeSnapshot(),
+                entity.getSupplierNameSnapshot(),
+                entity.getExpectedDeliveryDate(),
+                entity.getStatus().name(),
+                entity.getCreatedAt()
+        );
+    }
+
+    ReceivablePurchaseOrderDetailView toReceivableOrderDetailView(
+            PurchaseOrderEntity entity,
+            List<PurchaseOrderItemEntity> items
+    ) {
+        return new ReceivablePurchaseOrderDetailView(
+                entity.getId(),
+                entity.getCompanyId(),
+                entity.getPoNumber(),
+                entity.getSupplierId(),
+                entity.getWarehouseId(),
+                entity.getSupplierCodeSnapshot(),
+                entity.getSupplierNameSnapshot(),
+                entity.getExpectedDeliveryDate(),
+                entity.getStatus().name(),
+                entity.getNotes(),
+                items.stream().map(this::toReceivableOrderItemView).toList(),
+                entity.getCreatedAt()
+        );
+    }
+
+    private ReceivablePurchaseOrderItemView toReceivableOrderItemView(PurchaseOrderItemEntity entity) {
+        return new ReceivablePurchaseOrderItemView(
+                entity.getId(),
+                entity.getProductVariantId(),
+                entity.getSkuSnapshot(),
+                entity.getSupplierSkuSnapshot(),
+                entity.getProductNameSnapshot(),
+                entity.getVariantNameSnapshot(),
+                entity.getOrderedQuantity(),
+                entity.getReceivedQuantity(),
+                entity.remainingOpenQuantity(),
+                entity.getRejectedQuantity(),
+                entity.getShortDeliveredQuantity(),
+                entity.getNotes()
         );
     }
 }

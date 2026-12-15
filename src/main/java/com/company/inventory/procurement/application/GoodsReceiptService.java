@@ -35,6 +35,19 @@ public interface GoodsReceiptService {
             String ipAddress
     );
 
+    PagedResponse<ReceivablePurchaseOrderView> listReceivableOrders(
+            AuthenticatedPrincipal principal,
+            UUID supplierId,
+            UUID warehouseId,
+            String search,
+            Pageable pageable
+    );
+
+    ReceivablePurchaseOrderDetailView getReceivableOrder(
+            AuthenticatedPrincipal principal,
+            UUID purchaseOrderId
+    );
+
     record GoodsReceiptLineCommand(
             @NotNull(message = "purchaseOrderItemId is required") UUID purchaseOrderItemId,
             @DecimalMin(value = "0.0", inclusive = true, message = "acceptedQuantity must not be negative")
@@ -105,6 +118,52 @@ public interface GoodsReceiptService {
             String inspectionStatus,
             String notes,
             List<GoodsReceiptItemView> items,
+            Instant createdAt
+    ) {
+    }
+
+    record ReceivablePurchaseOrderView(
+            UUID id,
+            UUID companyId,
+            String poNumber,
+            UUID supplierId,
+            UUID warehouseId,
+            String supplierCodeSnapshot,
+            String supplierNameSnapshot,
+            LocalDate expectedDeliveryDate,
+            String status,
+            Instant createdAt
+    ) {
+    }
+
+    record ReceivablePurchaseOrderItemView(
+            UUID id,
+            UUID productVariantId,
+            String skuSnapshot,
+            String supplierSkuSnapshot,
+            String productNameSnapshot,
+            String variantNameSnapshot,
+            BigDecimal orderedQuantity,
+            BigDecimal receivedQuantity,
+            BigDecimal outstandingQuantity,
+            BigDecimal rejectedQuantity,
+            BigDecimal shortDeliveredQuantity,
+            String notes
+    ) {
+    }
+
+    record ReceivablePurchaseOrderDetailView(
+            UUID id,
+            UUID companyId,
+            String poNumber,
+            UUID supplierId,
+            UUID warehouseId,
+            String supplierCodeSnapshot,
+            String supplierNameSnapshot,
+            LocalDate expectedDeliveryDate,
+            String status,
+            String notes,
+            List<ReceivablePurchaseOrderItemView> items,
             Instant createdAt
     ) {
     }

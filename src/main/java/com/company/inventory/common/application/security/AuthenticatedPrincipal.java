@@ -27,5 +27,9 @@ public record AuthenticatedPrincipal(
         allowedBranchIds = allowedBranchIds == null ? Set.of() : Set.copyOf(allowedBranchIds);
         allowedWarehouseIds = allowedWarehouseIds == null ? Set.of() : Set.copyOf(allowedWarehouseIds);
     }
+
+    public boolean hasPermission(String permission) {
+        return permission != null && permissions.contains(permission);
+    }
 }
 

@@ -247,11 +247,22 @@ class Phase9ProcurementIT {
                 .andExpect(jsonPath("$.data.status").value("DRAFT"))
                 .andExpect(jsonPath("$.data.totalAmount").value(690));
 
-        mockMvc.perform(get(ApiPaths.PURCHASE_REQUESTS_BASE + "/" + pr2Id)
+        MvcResult pr2ConvRes = mockMvc.perform(get(ApiPaths.PURCHASE_REQUESTS_BASE + "/" + pr2Id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerW1Token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("PARTIALLY_CONVERTED"))
-                .andExpect(jsonPath("$.data.items[0].remainingConvertibleQuantity").value(4));
+                .andReturn();
+        JsonNode pr2Items = readJson(pr2ConvRes).get("data").get("items");
+        assertThat(pr2Items).hasSize(2);
+        for (JsonNode item : pr2Items) {
+            if (pr2Item1Id.toString().equals(item.get("id").asString())) {
+                assertThat(new BigDecimal(item.get("remainingConvertibleQuantity").asString()))
+                        .isEqualByComparingTo("4");
+            } else if (pr2Item2Id.toString().equals(item.get("id").asString())) {
+                assertThat(new BigDecimal(item.get("remainingConvertibleQuantity").asString()))
+                        .isEqualByComparingTo("5");
+            }
+        }
 
         // Convert remaining quantities cleanly -> CONVERTED
         mockMvc.perform(post(ApiPaths.PURCHASE_REQUESTS_BASE + "/" + pr2Id + "/convert-to-po")
@@ -435,6 +446,16 @@ class Phase9ProcurementIT {
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "po-grn-app-" + s))
                 .andExpect(status().isOk());
 
+        // Warehouse Staff W1 inspects receivable PO details & item IDs without seeing commercial prices
+        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders/" + poId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("APPROVED"))
+                .andExpect(jsonPath("$.data.unitPrice").doesNotExist())
+                .andExpect(jsonPath("$.data.totalAmount").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].unitPrice").doesNotExist())
+                .andExpect(jsonPath("$.data.items", hasSize(2)));
+
         // Missing discrepancyReason when damaged > 0 -> 422
         mockMvc.perform(post(ApiPaths.GOODS_RECEIPTS_BASE)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
@@ -488,6 +509,7 @@ class Phase9ProcurementIT {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.inspectionStatus").value("PARTIAL_DISCREPANCY"))
                 .andExpect(jsonPath("$.data.items[0].inspectionOutcome").value("MIXED"))
+                .andExpect(jsonPath("$.data.items[0].unitCost").doesNotExist())
                 .andExpect(jsonPath("$.data.items[1].inspectionOutcome").value("MIXED"));
 
         // Verify batch variant inventory: onHand=6, damaged=1, quarantined=1, available=4
@@ -511,7 +533,14 @@ class Phase9ProcurementIT {
                 .andExpect(jsonPath("$.data.damagedQuantity").value(1))
                 .andExpect(jsonPath("$.data.availableQuantity").value(1));
 
-        // Verify FIFO cost layer created for batch variant at PO unit price 250.00 (qty 6)
+        // Verify FIFO cost layer created for batch variant at PO unit price 250.00 (qty 6);
+        // WAREHOUSE_STAFF lacks INVENTORY_COST_VIEW and is rejected (403).
+        mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers")
+                        .param("warehouseId", warehouseA1Id.toString())
+                        .param("productVariantId", batchVariantId.toString())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isForbidden());
+
         mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers")
                         .param("warehouseId", warehouseA1Id.toString())
                         .param("productVariantId", batchVariantId.toString())
@@ -717,8 +746,28 @@ class Phase9ProcurementIT {
         UUID poW2ItemId = UUID.fromString(readJson(poW2Res).get("data").get("items").get(0).get("id").asString());
         submitAndApproveByAdmin(poW2Id, "w2-" + s);
 
-        // Staff W1 cannot view POs (403) and cannot receive against W2 PO (403)
+        // Staff W1 can list & inspect receivable W1 POs without unit prices,
+        // CANNOT browse broad /purchase-orders (403) or /purchase-requests (403),
+        // and CANNOT inspect or receive against W2 POs (403).
+        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders")
+                        .param("warehouseId", warehouseA1Id.toString())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders")
+                        .param("warehouseId", warehouseA2Id.toString())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders/" + poW2Id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isForbidden());
+
         mockMvc.perform(get(ApiPaths.PURCHASE_ORDERS_BASE)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get(ApiPaths.PURCHASE_REQUESTS_BASE)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
                 .andExpect(status().isForbidden());
 

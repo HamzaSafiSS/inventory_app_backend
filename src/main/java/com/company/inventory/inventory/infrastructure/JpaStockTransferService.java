@@ -146,7 +146,8 @@ class JpaStockTransferService implements StockTransferService {
             return cb.and(predicates.toArray(Predicate[]::new));
         };
 
-        return PagedResponse.from(transferRepository.findAll(spec, pageable).map(t -> toTransferView(companyId, t)));
+        boolean includeCost = principal.hasPermission("INVENTORY_COST_VIEW");
+        return PagedResponse.from(transferRepository.findAll(spec, pageable).map(t -> toTransferView(companyId, t, includeCost)));
     }
 
     @Override
@@ -227,7 +228,7 @@ class JpaStockTransferService implements StockTransferService {
                 ),
                 ipAddress
         ));
-        return toTransferView(companyId, transfer);
+        return toTransferView(companyId, transfer, principal.hasPermission("INVENTORY_COST_VIEW"));
     }
 
     @Override
@@ -242,7 +243,7 @@ class JpaStockTransferService implements StockTransferService {
                 && !principal.allowedWarehouseIds().contains(transfer.getDestinationWarehouseId())) {
             throw new ForbiddenException("LOCATION_ACCESS_DENIED", "You do not have access to this transfer");
         }
-        return toTransferView(companyId, transfer);
+        return toTransferView(companyId, transfer, principal.hasPermission("INVENTORY_COST_VIEW"));
     }
 
     @Override
@@ -422,7 +423,7 @@ class JpaStockTransferService implements StockTransferService {
                 Map.of("transferNumber", transfer.getTransferNumber(), "status", transfer.getStatus().name()),
                 ipAddress
         ));
-        return toTransferView(companyId, transfer);
+        return toTransferView(companyId, transfer, principal.hasPermission("INVENTORY_COST_VIEW"));
     }
 
     @Override
@@ -674,7 +675,7 @@ class JpaStockTransferService implements StockTransferService {
                 Map.of("transferNumber", transfer.getTransferNumber(), "status", transfer.getStatus().name()),
                 ipAddress
         ));
-        return toTransferView(companyId, transfer);
+        return toTransferView(companyId, transfer, principal.hasPermission("INVENTORY_COST_VIEW"));
     }
 
     private InventoryBatchEntity resolveAndConsumeSourceBatchForTransfer(
@@ -899,24 +900,30 @@ class JpaStockTransferService implements StockTransferService {
     }
 
     private StockTransferView toTransferView(UUID companyId, StockTransferEntity transfer) {
+        return toTransferView(companyId, transfer, true);
+    }
+
+    private StockTransferView toTransferView(UUID companyId, StockTransferEntity transfer, boolean includeCost) {
         List<StockTransferItemEntity> items = transferItemRepository
                 .findAllByCompanyIdAndTransferIdOrderByCreatedAtAsc(companyId, transfer.getId());
         List<StockTransferItemView> itemViews = items.stream().map(item -> {
-            List<StockTransferCostSliceView> slices = sliceRepository
-                    .findAllByCompanyIdAndTransferItemIdOrderBySequenceOrderAsc(companyId, item.getId())
-                    .stream()
-                    .map(s -> new StockTransferCostSliceView(
-                            s.getId(),
-                            s.getSourceCostLayerId(),
-                            s.getOriginCostLayerId(),
-                            s.getUnitCost(),
-                            s.getCurrency(),
-                            s.getDispatchedQuantity(),
-                            s.getRemainingInTransitQuantity(),
-                            s.getAcquiredAt(),
-                            s.getSequenceOrder()
-                    ))
-                    .toList();
+            List<StockTransferCostSliceView> slices = includeCost
+                    ? sliceRepository
+                            .findAllByCompanyIdAndTransferItemIdOrderBySequenceOrderAsc(companyId, item.getId())
+                            .stream()
+                            .map(s -> new StockTransferCostSliceView(
+                                    s.getId(),
+                                    s.getSourceCostLayerId(),
+                                    s.getOriginCostLayerId(),
+                                    s.getUnitCost(),
+                                    s.getCurrency(),
+                                    s.getDispatchedQuantity(),
+                                    s.getRemainingInTransitQuantity(),
+                                    s.getAcquiredAt(),
+                                    s.getSequenceOrder()
+                            ))
+                            .toList()
+                    : List.of();
             return new StockTransferItemView(
                     item.getId(),
                     item.getProductVariantId(),

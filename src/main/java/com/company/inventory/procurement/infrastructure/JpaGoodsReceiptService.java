@@ -131,7 +131,8 @@ class JpaGoodsReceiptService implements GoodsReceiptService {
                         .stream()
                         .collect(Collectors.groupingBy(GoodsReceiptItemEntity::getGoodsReceiptId));
 
-        return PagedResponse.from(page.map(r -> helper.toReceiptView(r, itemsByReceipt.getOrDefault(r.getId(), List.of()))));
+        boolean includeCost = principal.hasPermission("INVENTORY_COST_VIEW");
+        return PagedResponse.from(page.map(r -> helper.toReceiptView(r, itemsByReceipt.getOrDefault(r.getId(), List.of()), includeCost)));
     }
 
     @Override
@@ -144,7 +145,7 @@ class JpaGoodsReceiptService implements GoodsReceiptService {
         helper.enforceWarehouseAccess(principal, receipt.getWarehouseId());
         List<GoodsReceiptItemEntity> items = receiptItemRepository
                 .findAllByCompanyIdAndGoodsReceiptIdOrderByCreatedAtAsc(companyId, receiptId);
-        return helper.toReceiptView(receipt, items);
+        return helper.toReceiptView(receipt, items, principal.hasPermission("INVENTORY_COST_VIEW"));
     }
 
     @Override
@@ -354,7 +355,72 @@ class JpaGoodsReceiptService implements GoodsReceiptService {
                 ),
                 ipAddress
         ));
-        return helper.toReceiptView(receipt, savedItems);
+        return helper.toReceiptView(receipt, savedItems, principal.hasPermission("INVENTORY_COST_VIEW"));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PagedResponse<ReceivablePurchaseOrderView> listReceivableOrders(
+            AuthenticatedPrincipal principal,
+            UUID supplierId,
+            UUID warehouseId,
+            String search,
+            Pageable pageable
+    ) {
+        UUID companyId = helper.requireCompanyId(principal);
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        helper.enforceWarehouseAccess(principal, warehouseId);
+        if (!principal.companyWideLocationAccess() && principal.allowedWarehouseIds().isEmpty()) {
+            return PagedResponse.from(Page.empty(pageable));
+        }
+        String q = helper.trimToNull(search);
+        List<PurchaseOrderStatus> receivableStatuses = List.of(
+                PurchaseOrderStatus.APPROVED,
+                PurchaseOrderStatus.PARTIALLY_RECEIVED
+        );
+
+        Specification<PurchaseOrderEntity> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("companyId"), companyId));
+            predicates.add(root.get("status").in(receivableStatuses));
+            if (supplierId != null) {
+                predicates.add(cb.equal(root.get("supplierId"), supplierId));
+            }
+            if (warehouseId != null) {
+                predicates.add(cb.equal(root.get("warehouseId"), warehouseId));
+            } else if (!principal.companyWideLocationAccess()) {
+                predicates.add(root.get("warehouseId").in(principal.allowedWarehouseIds()));
+            }
+            if (q != null) {
+                String pattern = "%" + q.toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("poNumber")), pattern),
+                        cb.like(cb.lower(root.get("supplierNameSnapshot")), pattern)
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+
+        return PagedResponse.from(orderRepository.findAll(spec, pageable).map(helper::toReceivableOrderView));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReceivablePurchaseOrderDetailView getReceivableOrder(
+            AuthenticatedPrincipal principal,
+            UUID purchaseOrderId
+    ) {
+        UUID companyId = helper.requireCompanyId(principal);
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        PurchaseOrderEntity po = orderRepository.findByIdAndCompanyId(purchaseOrderId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("ReceivablePurchaseOrder", purchaseOrderId));
+        if (po.getStatus() != PurchaseOrderStatus.APPROVED && po.getStatus() != PurchaseOrderStatus.PARTIALLY_RECEIVED) {
+            throw new ResourceNotFoundException("ReceivablePurchaseOrder", purchaseOrderId);
+        }
+        helper.enforceWarehouseAccess(principal, po.getWarehouseId());
+        List<PurchaseOrderItemEntity> items = orderItemRepository
+                .findAllByCompanyIdAndPurchaseOrderIdOrderByCreatedAtAsc(companyId, po.getId());
+        return helper.toReceivableOrderDetailView(po, items);
     }
 
     private BigDecimal normNonNegative(BigDecimal raw, String field) {

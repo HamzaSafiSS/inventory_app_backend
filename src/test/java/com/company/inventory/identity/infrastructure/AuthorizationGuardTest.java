@@ -89,5 +89,52 @@ class AuthorizationGuardTest {
         assertThat(guard.hasCompanyPermission("WAREHOUSE_VIEW")).isFalse();
         assertThat(guard.isCustomerPortal()).isFalse();
     }
+
+    @Test
+    void separatesInventoryBalanceAccessFromCostingAndReceivableVisibility() {
+        UUID companyId = UUID.randomUUID();
+        UUID wh1 = UUID.randomUUID();
+
+        AuthenticatedPrincipal cashier = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "cashier@acme.et", "Cashier", "INTERNAL_USER",
+                UUID.randomUUID(), companyId, UUID.randomUUID(),
+                Set.of("SALES_STAFF_CASHIER"), Set.of("INVENTORY_VIEW", "ORDER_CREATE"),
+                Set.of(), Set.of(), true
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(cashier, null, List.of())
+        );
+
+        assertThat(guard.hasCompanyPermission("INVENTORY_VIEW")).isTrue();
+        assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isFalse();
+        assertThat(cashier.hasPermission("INVENTORY_COST_VIEW")).isFalse();
+
+        AuthenticatedPrincipal warehouseStaff = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "wh@acme.et", "Staff", "INTERNAL_USER",
+                UUID.randomUUID(), companyId, UUID.randomUUID(),
+                Set.of("WAREHOUSE_STAFF"), Set.of("INVENTORY_VIEW", "GOODS_RECEIPT_CREATE"),
+                Set.of(), Set.of(wh1), false
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(warehouseStaff, null, List.of())
+        );
+
+        assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isFalse();
+        assertThat(guard.hasAnyCompanyPermission("GOODS_RECEIPT_CREATE", "PURCHASE_ORDER_VIEW")).isTrue();
+        assertThat(guard.hasCompanyPermission("PURCHASE_ORDER_VIEW")).isFalse();
+
+        AuthenticatedPrincipal manager = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "mgr@acme.et", "Manager", "INTERNAL_USER",
+                UUID.randomUUID(), companyId, UUID.randomUUID(),
+                Set.of("BRANCH_WAREHOUSE_MANAGER"), Set.of("INVENTORY_VIEW", "INVENTORY_COST_VIEW", "PURCHASE_ORDER_VIEW"),
+                Set.of(), Set.of(wh1), false
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(manager, null, List.of())
+        );
+
+        assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isTrue();
+        assertThat(guard.canAccessWarehouse(wh1)).isTrue();
+    }
 }
 

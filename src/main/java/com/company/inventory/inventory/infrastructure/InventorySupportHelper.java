@@ -377,6 +377,10 @@ class InventorySupportHelper {
     }
 
     MovementView toMovementView(InventoryMovementEntity entity) {
+        return toMovementView(entity, true);
+    }
+
+    MovementView toMovementView(InventoryMovementEntity entity, boolean includeCost) {
         return new MovementView(
                 entity.getId(),
                 entity.getCompanyId(),
@@ -388,8 +392,8 @@ class InventorySupportHelper {
                 entity.getBalanceAfterOnHand(),
                 entity.getReservedBefore(),
                 entity.getReservedAfter(),
-                entity.getUnitCost(),
-                entity.getTotalCost(),
+                includeCost ? entity.getUnitCost() : null,
+                includeCost ? entity.getTotalCost() : null,
                 entity.getCurrency(),
                 entity.getBatchId(),
                 entity.getBatchNumber(),
@@ -437,6 +441,10 @@ class InventorySupportHelper {
     }
 
     StockAdjustmentView toAdjustmentView(StockAdjustmentEntity entity) {
+        return toAdjustmentView(entity, true);
+    }
+
+    StockAdjustmentView toAdjustmentView(StockAdjustmentEntity entity, boolean includeCost) {
         return new StockAdjustmentView(
                 entity.getId(),
                 entity.getCompanyId(),
@@ -445,8 +453,8 @@ class InventorySupportHelper {
                 entity.getBatchId(),
                 entity.getAdjustmentType().name(),
                 entity.getQuantity(),
-                entity.getUnitCost(),
-                entity.getTotalCost(),
+                includeCost ? entity.getUnitCost() : null,
+                includeCost ? entity.getTotalCost() : null,
                 entity.getCurrency(),
                 entity.getReasonCode(),
                 entity.getReasonNotes(),

@@ -14,6 +14,8 @@ import com.company.inventory.common.web.HttpRequestMetadata;
 import com.company.inventory.procurement.application.GoodsReceiptService;
 import com.company.inventory.procurement.application.GoodsReceiptService.CreateGoodsReceiptCommand;
 import com.company.inventory.procurement.application.GoodsReceiptService.GoodsReceiptView;
+import com.company.inventory.procurement.application.GoodsReceiptService.ReceivablePurchaseOrderDetailView;
+import com.company.inventory.procurement.application.GoodsReceiptService.ReceivablePurchaseOrderView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -47,6 +49,13 @@ public class GoodsReceiptController {
             "receiptNumber", "receiptNumber",
             "receivedAt", "receivedAt",
             "inspectionStatus", "inspectionStatus",
+            "createdAt", "createdAt"
+    );
+
+    private static final Map<String, String> RECEIVABLE_PO_SORT_FIELDS = Map.of(
+            "poNumber", "poNumber",
+            "expectedDeliveryDate", "expectedDeliveryDate",
+            "status", "status",
             "createdAt", "createdAt"
     );
 
@@ -87,6 +96,44 @@ public class GoodsReceiptController {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Goods receipts retrieved successfully",
                 goodsReceiptService.listReceipts(principal, purchaseOrderId, supplierId, warehouseId, search, pageable)
+        ));
+    }
+
+    @GetMapping("/receivable-orders")
+    @PreAuthorize("@authz.hasAnyCompanyPermission('GOODS_RECEIPT_CREATE', 'PURCHASE_ORDER_VIEW') and (#warehouseId == null or @authz.canAccessWarehouse(#warehouseId))")
+    @Operation(summary = "List approved or partially received purchase orders eligible for receiving within authorized warehouse scope")
+    public ResponseEntity<ApiResponse<PagedResponse<ReceivablePurchaseOrderView>>> listReceivableOrders(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @RequestParam(required = false) UUID supplierId,
+            @RequestParam(required = false) UUID warehouseId,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String sort
+    ) {
+        Pageable pageable = PageableFactory.build(
+                page, size, sort,
+                appProperties.pagination().defaultSize(),
+                appProperties.pagination().maxSize(),
+                RECEIVABLE_PO_SORT_FIELDS,
+                Sort.by(Sort.Direction.ASC, "expectedDeliveryDate")
+        );
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Receivable purchase orders retrieved successfully",
+                goodsReceiptService.listReceivableOrders(principal, supplierId, warehouseId, search, pageable)
+        ));
+    }
+
+    @GetMapping("/receivable-orders/{purchaseOrderId}")
+    @PreAuthorize("@authz.hasAnyCompanyPermission('GOODS_RECEIPT_CREATE', 'PURCHASE_ORDER_VIEW')")
+    @Operation(summary = "Get operational receiving details and line item IDs for an approved or partially received purchase order")
+    public ResponseEntity<ApiResponse<ReceivablePurchaseOrderDetailView>> getReceivableOrder(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID purchaseOrderId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Receivable purchase order retrieved successfully",
+                goodsReceiptService.getReceivableOrder(principal, purchaseOrderId)
         ));
     }
 

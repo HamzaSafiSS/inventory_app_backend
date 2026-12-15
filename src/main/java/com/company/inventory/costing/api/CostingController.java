@@ -56,7 +56,7 @@ public class CostingController {
     }
 
     @GetMapping("/layers")
-    @PreAuthorize("@authz.hasCompanyPermission('INVENTORY_VIEW') and (#warehouseId == null or @authz.canAccessWarehouse(#warehouseId))")
+    @PreAuthorize("@authz.hasCompanyPermission('INVENTORY_COST_VIEW') and (#warehouseId == null or @authz.canAccessWarehouse(#warehouseId))")
     @Operation(summary = "List FIFO cost layers within authorized warehouse scope")
     public ResponseEntity<ApiResponse<PagedResponse<CostLayerView>>> listCostLayers(
             @AuthenticationPrincipal AuthenticatedPrincipal principal,
@@ -88,7 +88,7 @@ public class CostingController {
     }
 
     @GetMapping("/transactions")
-    @PreAuthorize("@authz.hasCompanyPermission('INVENTORY_VIEW') and (#warehouseId == null or @authz.canAccessWarehouse(#warehouseId))")
+    @PreAuthorize("@authz.hasCompanyPermission('INVENTORY_COST_VIEW') and (#warehouseId == null or @authz.canAccessWarehouse(#warehouseId))")
     @Operation(summary = "List append-only FIFO cost transactions within authorized warehouse scope")
     public ResponseEntity<ApiResponse<PagedResponse<CostTransactionView>>> listCostTransactions(
             @AuthenticationPrincipal AuthenticatedPrincipal principal,

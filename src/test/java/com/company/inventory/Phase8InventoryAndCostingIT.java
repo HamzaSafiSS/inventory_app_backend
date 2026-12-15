@@ -87,6 +87,7 @@ class Phase8InventoryAndCostingIT {
     private String ownerAToken;
     private String ownerBToken;
     private String staffW1Token;
+    private String cashierAToken;
 
     private UUID warehouseA1Id;
     private UUID warehouseA2Id;
@@ -106,15 +107,20 @@ class Phase8InventoryAndCostingIT {
 
         UUID ownerRoleId = roleId("COMPANY_OWNER");
         UUID warehouseStaffRoleId = roleId("WAREHOUSE_STAFF");
+        UUID cashierRoleId = roleId("SALES_STAFF_CASHIER");
 
         String ownerAEmail = "p8-owner-a-" + s + "@habesha.et";
         String ownerBEmail = "p8-owner-b-" + s + "@awash.et";
         String staffW1Email = "p8-staff-w1-" + s + "@habesha.et";
+        String cashierAEmail = "p8-cashier-a-" + s + "@habesha.et";
 
         provisionUserWithMembership(companyAId, "Owner A", ownerAEmail, STRONG_PASS, ownerRoleId);
         provisionUserWithMembership(companyBId, "Owner B", ownerBEmail, STRONG_PASS, ownerRoleId);
         UUID staffMembershipId = provisionUserWithMembership(
                 companyAId, "Staff W1", staffW1Email, STRONG_PASS, warehouseStaffRoleId
+        );
+        UUID cashierMembershipId = provisionUserWithMembership(
+                companyAId, "Cashier A", cashierAEmail, STRONG_PASS, cashierRoleId
         );
 
         ownerAToken = loginInternal(ownerAEmail, STRONG_PASS, companyAId);
@@ -127,7 +133,7 @@ class Phase8InventoryAndCostingIT {
         UUID branchB1 = createBranch(ownerBToken, "BRB1-" + s, "Adama Branch");
         warehouseB1Id = createWarehouse(ownerBToken, branchB1, "WHB1-" + s, "Adama Warehouse");
 
-        // Assign staff strictly to W1 (no access to W2)
+        // Assign staff and cashier strictly to W1 (no access to W2)
         mockMvc.perform(post(ApiPaths.LOCATIONS_BASE + "/assignments")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -137,7 +143,17 @@ class Phase8InventoryAndCostingIT {
                                 "warehouseId", warehouseA1Id
                         ))))
                 .andExpect(status().isCreated());
+        mockMvc.perform(post(ApiPaths.LOCATIONS_BASE + "/assignments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "membershipId", cashierMembershipId,
+                                "assignmentType", "WAREHOUSE",
+                                "warehouseId", warehouseA1Id
+                        ))))
+                .andExpect(status().isCreated());
         staffW1Token = loginInternal(staffW1Email, STRONG_PASS, companyAId);
+        cashierAToken = loginInternal(cashierAEmail, STRONG_PASS, companyAId);
 
         categoryAId = createCategory(ownerAToken, "Goods-" + s);
         uomAId = createUom(ownerAToken, "Unit-" + s, "UNT-" + s);
@@ -247,6 +263,36 @@ class Phase8InventoryAndCostingIT {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items", hasSize(3)));
+
+        // GAP-11: Both Cashier and Warehouse Staff can inspect stock balances and movements (without costs),
+        // but CANNOT access FIFO costing layers or transactions (403).
+        for (String operationalToken : List.of(cashierAToken, staffW1Token)) {
+            mockMvc.perform(get(ApiPaths.INVENTORY_BASE + "/balances")
+                            .param("warehouseId", warehouseA1Id.toString())
+                            .param("productVariantId", variantId.toString())
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + operationalToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items", hasSize(1)));
+
+            mockMvc.perform(get(ApiPaths.INVENTORY_BASE + "/movements")
+                            .param("warehouseId", warehouseA1Id.toString())
+                            .param("productVariantId", variantId.toString())
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + operationalToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items", hasSize(3)))
+                    .andExpect(jsonPath("$.data.items[0].unitCost").doesNotExist())
+                    .andExpect(jsonPath("$.data.items[0].totalCost").doesNotExist());
+
+            mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers")
+                            .param("warehouseId", warehouseA1Id.toString())
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + operationalToken))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get(ApiPaths.COSTING_BASE + "/transactions")
+                            .param("warehouseId", warehouseA1Id.toString())
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + operationalToken))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     @Test
@@ -609,9 +655,17 @@ class Phase8InventoryAndCostingIT {
         UUID transferId = UUID.fromString(readJson(createTrfRes).get("data").get("id").asString());
         UUID transferItemId = UUID.fromString(readJson(createTrfRes).get("data").get("items").get(0).get("id").asString());
 
-        MvcResult dispatchRes = mockMvc.perform(post(ApiPaths.STOCK_TRANSFERS_BASE + "/" + transferId + "/dispatch")
+        // Staff W1 dispatches transfer (costSlices redacted because WAREHOUSE_STAFF lacks INVENTORY_COST_VIEW);
+        // Owner inspects transfer to verify preserved FIFO cost slices.
+        mockMvc.perform(post(ApiPaths.STOCK_TRANSFERS_BASE + "/" + transferId + "/dispatch")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "trf-disp-" + s))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_TRANSIT"))
+                .andExpect(jsonPath("$.data.items[0].costSlices", hasSize(0)));
+
+        MvcResult dispatchRes = mockMvc.perform(get(ApiPaths.STOCK_TRANSFERS_BASE + "/" + transferId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("IN_TRANSIT"))
                 .andExpect(jsonPath("$.data.items[0].costSlices", hasSize(2)))

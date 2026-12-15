@@ -128,6 +128,14 @@ class ReturnsSupportHelper {
     }
 
     ReturnItemView toItemView(ReturnItemEntity item, List<ReturnInspectionEntity> inspections) {
+        return toItemView(item, inspections, true);
+    }
+
+    ReturnItemView toItemView(
+            ReturnItemEntity item,
+            List<ReturnInspectionEntity> inspections,
+            boolean includeCost
+    ) {
         return new ReturnItemView(
                 item.getId(),
                 item.getSalesOrderItemId(),
@@ -144,8 +152,8 @@ class ReturnsSupportHelper {
                 item.getQuarantinedQuantity(),
                 item.getRejectedQuantity(),
                 item.getReturnCondition() != null ? item.getReturnCondition().name() : null,
-                item.getOriginalUnitCost(),
-                item.getOriginalCostLayerId(),
+                includeCost ? item.getOriginalUnitCost() : null,
+                includeCost ? item.getOriginalCostLayerId() : null,
                 item.getCurrency(),
                 inspections.stream().map(this::toInspectionView).toList()
         );

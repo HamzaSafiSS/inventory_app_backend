@@ -301,7 +301,7 @@ class JpaInventoryAdjustmentAndCountHandler {
                 Map.of("warehouseId", command.warehouseId(), "type", type.name(), "reasonCode", saved.getReasonCode()),
                 ipAddress
         ));
-        return helper.toAdjustmentView(saved);
+        return helper.toAdjustmentView(saved, principal.hasPermission("INVENTORY_COST_VIEW"));
     }
 
     @Transactional

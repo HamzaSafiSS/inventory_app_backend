@@ -869,11 +869,13 @@ class JpaReturnsService implements ReturnsService {
             ReturnRequestEntity request
     ) {
         enforceItemAccess(principal, companyId, request.getId());
+        boolean includeCost = principal.hasPermission("INVENTORY_COST_VIEW");
         List<ReturnItemView> itemViews = itemsOf(companyId, request.getId()).stream()
                 .map(item -> helper.toItemView(
                         item,
                         returnInspectionRepository.findAllByCompanyIdAndReturnItemIdOrderByInspectedAtAsc(
-                                companyId, item.getId())
+                                companyId, item.getId()),
+                        includeCost
                 ))
                 .toList();
         return new ReturnDetailView(helper.toReturnView(request), itemViews);

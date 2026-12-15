@@ -388,7 +388,8 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
             return cb.and(predicates.toArray(Predicate[]::new));
         };
 
-        return PagedResponse.from(movementRepository.findAll(spec, pageable).map(helper::toMovementView));
+        boolean includeCost = principal.hasPermission("INVENTORY_COST_VIEW");
+        return PagedResponse.from(movementRepository.findAll(spec, pageable).map(m -> helper.toMovementView(m, includeCost)));
     }
 
     @Override
@@ -574,7 +575,8 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
-        return PagedResponse.from(adjustmentRepository.findAll(spec, pageable).map(helper::toAdjustmentView));
+        boolean includeCost = principal.hasPermission("INVENTORY_COST_VIEW");
+        return PagedResponse.from(adjustmentRepository.findAll(spec, pageable).map(a -> helper.toAdjustmentView(a, includeCost)));
     }
 
     @Override

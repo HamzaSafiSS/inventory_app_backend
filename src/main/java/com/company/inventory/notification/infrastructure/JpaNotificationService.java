@@ -337,6 +337,9 @@ class JpaNotificationService implements NotificationService {
                     preferenceRepository.save(preference);
                 }
             }
+            // Flush pending inserts/updates while app.current_company_id is still bound to this
+            // scope; otherwise Hibernate flushes them after switching companies under RLS (409).
+            preferenceRepository.flush();
         }
         return getPreferences(principal);
     }

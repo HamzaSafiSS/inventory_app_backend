@@ -6,6 +6,7 @@ import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -107,7 +108,13 @@ public interface ReturnsService {
             BigDecimal quarantinedQuantity,
             BigDecimal rejectedQuantity,
             String disposition,
-            String inspectionNotes
+            String inspectionNotes,
+            String batchNumber,
+            LocalDate manufactureDate,
+            LocalDate expiryDate,
+            List<String> restockedSerialNumbers,
+            List<String> damagedSerialNumbers,
+            List<String> quarantinedSerialNumbers
     ) {
     }
 

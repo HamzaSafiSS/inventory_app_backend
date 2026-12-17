@@ -23,6 +23,7 @@ import com.company.inventory.tenant.application.CompanyView;
 import com.company.inventory.tenant.application.TenantContextPort;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -32,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -104,8 +106,8 @@ class JpaNotificationService implements NotificationService {
             Integer size,
             String sort
     ) {
-        RecipientScope scope = requireScope(principal);
-        if (scope.recipientIds().isEmpty()) {
+        List<RecipientScope> scopes = requireScopes(principal);
+        if (scopes.isEmpty()) {
             return emptyPage(page, size);
         }
         NotificationStatus parsedStatus = parseStatus(status);
@@ -120,42 +122,51 @@ class JpaNotificationService implements NotificationService {
                 INBOX_SORT_FIELDS,
                 Sort.by(Sort.Direction.DESC, "createdAt")
         );
-        tenantContextPort.applyTransactionTenantContext(scope.companyId());
-        Specification<NotificationEntity> specification = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("companyId"), scope.companyId()));
-            predicates.add(cb.equal(root.get("recipientType"), scope.recipientType()));
-            predicates.add(root.get("recipientId").in(scope.recipientIds()));
-            if (parsedStatus != null) {
-                predicates.add(cb.equal(root.get("status"), parsedStatus));
+
+        if (scopes.size() == 1) {
+            RecipientScope scope = scopes.getFirst();
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            Specification<NotificationEntity> specification = buildInboxSpecification(
+                    scope, parsedStatus, parsedChannel, unread);
+            Page<NotificationView> result = notificationRepository.findAll(specification, pageable)
+                    .map(this::toView);
+            return PagedResponse.from(result);
+        }
+
+        Map<UUID, NotificationView> deduplicatedById = new LinkedHashMap<>();
+        for (RecipientScope scope : scopes) {
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            Specification<NotificationEntity> specification = buildInboxSpecification(
+                    scope, parsedStatus, parsedChannel, unread);
+            for (NotificationEntity entity : notificationRepository.findAll(specification, pageable.getSort())) {
+                deduplicatedById.putIfAbsent(entity.getId(), toView(entity));
             }
-            if (parsedChannel != null) {
-                predicates.add(cb.equal(root.get("channel"), parsedChannel));
-            }
-            if (unread) {
-                predicates.add(cb.notEqual(root.get("status"), NotificationStatus.READ));
-                predicates.add(cb.notEqual(root.get("status"), NotificationStatus.CANCELLED));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-        Page<NotificationView> result = notificationRepository.findAll(specification, pageable)
-                .map(this::toView);
-        return PagedResponse.from(result);
+        }
+        List<NotificationView> combined = new ArrayList<>(deduplicatedById.values());
+        combined.sort(notificationComparator(pageable.getSort()));
+        if (pageable.isUnpaged()) {
+            return PagedResponse.from(new PageImpl<>(combined, pageable, combined.size()));
+        }
+        int total = combined.size();
+        int fromIndex = (int) Math.min(pageable.getOffset(), total);
+        int toIndex = Math.min(fromIndex + pageable.getPageSize(), total);
+        return PagedResponse.from(new PageImpl<>(combined.subList(fromIndex, toIndex), pageable, total));
     }
 
     @Override
     @Transactional(readOnly = true)
     public NotificationView getMine(AuthenticatedPrincipal principal, UUID notificationId) {
-        RecipientScope scope = requireScope(principal);
-        NotificationEntity notification = findOwned(scope, notificationId);
+        List<RecipientScope> scopes = requireScopes(principal);
+        NotificationEntity notification = findOwned(scopes, notificationId);
         return toView(notification);
     }
 
     @Override
     @Transactional
     public NotificationView markRead(AuthenticatedPrincipal principal, UUID notificationId) {
-        RecipientScope scope = requireScope(principal);
-        NotificationEntity notification = findOwned(scope, notificationId);
+        List<RecipientScope> scopes = requireScopes(principal);
+        NotificationEntity notification = findOwned(scopes, notificationId);
+        tenantContextPort.applyTransactionTenantContext(notification.getCompanyId());
         notification.read(Instant.now());
         notificationRepository.save(notification);
         return toView(notification);
@@ -164,16 +175,18 @@ class JpaNotificationService implements NotificationService {
     @Override
     @Transactional
     public int markAllRead(AuthenticatedPrincipal principal) {
-        RecipientScope scope = requireScope(principal);
-        if (scope.recipientIds().isEmpty()) {
+        List<RecipientScope> scopes = requireScopes(principal);
+        if (scopes.isEmpty()) {
             return 0;
         }
-        tenantContextPort.applyTransactionTenantContext(scope.companyId());
         Instant now = Instant.now();
         int updated = 0;
-        for (UUID recipientId : scope.recipientIds()) {
-            updated += notificationRepository.markAllRead(
-                    scope.companyId(), scope.recipientType(), recipientId, now);
+        for (RecipientScope scope : scopes) {
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            for (UUID recipientId : scope.recipientIds()) {
+                updated += notificationRepository.markAllRead(
+                        scope.companyId(), scope.recipientType(), recipientId, now);
+            }
         }
         return updated;
     }
@@ -181,36 +194,77 @@ class JpaNotificationService implements NotificationService {
     @Override
     @Transactional(readOnly = true)
     public NotificationPreferencesView getPreferences(AuthenticatedPrincipal principal) {
-        RecipientScope scope = requireScope(principal);
-        if (scope.companyId() == null || scope.recipientIds().isEmpty()) {
+        List<RecipientScope> scopes = requireScopes(principal);
+        if (scopes.isEmpty()) {
             return new NotificationPreferencesView(List.of());
         }
-        UUID recipientId = scope.recipientIds().getFirst();
-        tenantContextPort.applyTransactionTenantContext(scope.companyId());
-        List<NotificationTemplateEntity> templates = effectiveTemplates(scope.companyId());
-        List<NotificationPreferenceEntity> explicit = recipientId == null
-                ? List.of()
-                : preferenceRepository.findAllByCompanyIdAndRecipientTypeAndRecipientId(
-                        scope.companyId(), scope.recipientType(), recipientId);
-        Map<String, NotificationPreferenceEntity> byKey = new LinkedHashMap<>();
-        for (NotificationPreferenceEntity preference : explicit) {
-            byKey.put(preferenceKey(preference.getNotificationType(), preference.getChannel()), preference);
+        if (scopes.size() == 1) {
+            RecipientScope scope = scopes.getFirst();
+            UUID recipientId = scope.recipientIds().getFirst();
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            List<NotificationTemplateEntity> templates = effectiveTemplates(scope.companyId());
+            List<NotificationPreferenceEntity> explicit = recipientId == null
+                    ? List.of()
+                    : preferenceRepository.findAllByCompanyIdAndRecipientTypeAndRecipientId(
+                            scope.companyId(), scope.recipientType(), recipientId);
+            Map<String, NotificationPreferenceEntity> byKey = new LinkedHashMap<>();
+            for (NotificationPreferenceEntity preference : explicit) {
+                byKey.put(preferenceKey(preference.getNotificationType(), preference.getChannel()), preference);
+            }
+            List<PreferenceItem> items = new ArrayList<>();
+            for (NotificationTemplateEntity template : templates) {
+                NotificationPreferenceEntity preference = byKey.get(
+                        preferenceKey(template.getNotificationType(), template.getChannel()));
+                boolean enabled = template.isMandatory()
+                        || preference == null
+                        || preference.isEnabled();
+                items.add(new PreferenceItem(
+                        template.getNotificationType(),
+                        template.getChannel().name(),
+                        enabled,
+                        template.isMandatory()
+                ));
+            }
+            return new NotificationPreferencesView(List.copyOf(items));
         }
-        List<PreferenceItem> items = new ArrayList<>();
-        for (NotificationTemplateEntity template : templates) {
-            NotificationPreferenceEntity preference = byKey.get(
-                    preferenceKey(template.getNotificationType(), template.getChannel()));
-            boolean enabled = template.isMandatory()
-                    || preference == null
-                    || preference.isEnabled();
-            items.add(new PreferenceItem(
-                    template.getNotificationType(),
-                    template.getChannel().name(),
-                    enabled,
-                    template.isMandatory()
-            ));
+
+        Map<String, PreferenceItem> merged = new LinkedHashMap<>();
+        for (RecipientScope scope : scopes) {
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            List<NotificationTemplateEntity> templates = effectiveTemplates(scope.companyId());
+            List<NotificationPreferenceEntity> explicit = preferenceRepository
+                    .findAllByCompanyIdAndRecipientTypeAndRecipientIdIn(
+                            scope.companyId(), scope.recipientType(), scope.recipientIds());
+            Map<String, Boolean> explicitEnabledByKey = new LinkedHashMap<>();
+            for (NotificationPreferenceEntity pref : explicit) {
+                String k = preferenceKey(pref.getNotificationType(), pref.getChannel());
+                explicitEnabledByKey.merge(k, pref.isEnabled(), Boolean::logicalAnd);
+            }
+            for (NotificationTemplateEntity template : templates) {
+                String key = preferenceKey(template.getNotificationType(), template.getChannel());
+                boolean enabled = template.isMandatory()
+                        || explicitEnabledByKey.getOrDefault(key, true);
+                PreferenceItem existing = merged.get(key);
+                if (existing == null) {
+                    merged.put(key, new PreferenceItem(
+                            template.getNotificationType(),
+                            template.getChannel().name(),
+                            enabled,
+                            template.isMandatory()
+                    ));
+                } else {
+                    boolean mandatory = existing.mandatory() || template.isMandatory();
+                    boolean combinedEnabled = mandatory || (existing.enabled() && enabled);
+                    merged.put(key, new PreferenceItem(
+                            existing.notificationType(),
+                            existing.channel(),
+                            combinedEnabled,
+                            mandatory
+                    ));
+                }
+            }
         }
-        return new NotificationPreferencesView(List.copyOf(items));
+        return new NotificationPreferencesView(List.copyOf(merged.values()));
     }
 
     @Override
@@ -219,52 +273,70 @@ class JpaNotificationService implements NotificationService {
             AuthenticatedPrincipal principal,
             List<PreferenceUpdate> updates
     ) {
-        RecipientScope scope = requireScope(principal);
-        if (scope.recipientIds().isEmpty()) {
+        List<RecipientScope> scopes = requireScopes(principal);
+        if (scopes.isEmpty()) {
             throw new BadRequestException("NO_LINKED_CUSTOMER", "No active customer link is available");
         }
-        tenantContextPort.applyTransactionTenantContext(scope.companyId());
-        UUID recipientId = scope.recipientIds().getFirst();
-        List<NotificationTemplateEntity> templates = effectiveTemplates(scope.companyId());
-        Map<String, NotificationTemplateEntity> templateByKey = new LinkedHashMap<>();
-        for (NotificationTemplateEntity template : templates) {
-            templateByKey.put(preferenceKey(template.getNotificationType(), template.getChannel()), template);
+        Map<String, Boolean> mandatoryByKey = new LinkedHashMap<>();
+        Map<String, NotificationChannel> channelByKey = new LinkedHashMap<>();
+        for (RecipientScope scope : scopes) {
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            for (NotificationTemplateEntity template : effectiveTemplates(scope.companyId())) {
+                String key = preferenceKey(template.getNotificationType(), template.getChannel());
+                mandatoryByKey.merge(key, template.isMandatory(), Boolean::logicalOr);
+                channelByKey.putIfAbsent(key, template.getChannel());
+            }
         }
         for (PreferenceUpdate update : updates) {
             String key = preferenceKey(update.notificationType(), parseChannel(update.channel()));
-            NotificationTemplateEntity template = templateByKey.get(key);
-            if (template == null) {
+            if (!channelByKey.containsKey(key)) {
                 throw new BadRequestException(
                         "UNKNOWN_NOTIFICATION_TYPE",
                         "No notification template exists for type " + update.notificationType()
                                 + " and channel " + update.channel()
                 );
             }
-            if (template.isMandatory() && !update.enabled()) {
+            if (Boolean.TRUE.equals(mandatoryByKey.get(key)) && !update.enabled()) {
                 throw new BusinessRuleException(
                         "MANDATORY_NOTIFICATION_REQUIRED",
                         "Mandatory notifications cannot be disabled: " + update.notificationType()
                 );
             }
-            NotificationChannel channel = template.getChannel();
-            NotificationPreferenceEntity preference = preferenceRepository
-                    .findByCompanyIdAndRecipientTypeAndRecipientIdAndNotificationTypeAndChannel(
-                            scope.companyId(),
-                            scope.recipientType(),
-                            recipientId,
-                            template.getNotificationType(),
-                            channel
-                    )
-                    .orElseGet(() -> new NotificationPreferenceEntity(
-                            scope.companyId(),
-                            scope.recipientType(),
-                            recipientId,
-                            template.getNotificationType(),
-                            channel,
-                            update.enabled()
-                    ));
-            preference.setEnabled(update.enabled());
-            preferenceRepository.save(preference);
+        }
+        for (RecipientScope scope : scopes) {
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            Map<String, NotificationTemplateEntity> scopeTemplates = new LinkedHashMap<>();
+            for (NotificationTemplateEntity template : effectiveTemplates(scope.companyId())) {
+                scopeTemplates.put(preferenceKey(template.getNotificationType(), template.getChannel()), template);
+            }
+            for (UUID recipientId : scope.recipientIds()) {
+                for (PreferenceUpdate update : updates) {
+                    String key = preferenceKey(update.notificationType(), parseChannel(update.channel()));
+                    NotificationTemplateEntity template = scopeTemplates.get(key);
+                    if (template == null) {
+                        continue;
+                    }
+                    NotificationChannel channel = template.getChannel();
+                    NotificationPreferenceEntity preference = preferenceRepository
+                            .findByCompanyIdAndRecipientTypeAndRecipientIdAndNotificationTypeAndChannel(
+                                    scope.companyId(),
+                                    scope.recipientType(),
+                                    recipientId,
+                                    template.getNotificationType(),
+                                    channel
+                            )
+                            .orElseGet(() -> new NotificationPreferenceEntity(
+                                    scope.companyId(),
+                                    scope.recipientType(),
+                                    recipientId,
+                                    template.getNotificationType(),
+                                    channel,
+                                    update.enabled()
+                            ));
+                    preference.setEnabled(update.enabled());
+                    preferenceRepository.save(preference);
+                }
+            }
         }
         return getPreferences(principal);
     }
@@ -340,19 +412,85 @@ class JpaNotificationService implements NotificationService {
         );
     }
 
-    private NotificationEntity findOwned(RecipientScope scope, UUID notificationId) {
-        if (scope.companyId() == null) {
-            throw new ResourceNotFoundException("Notification", notificationId);
+    private NotificationEntity findOwned(List<RecipientScope> scopes, UUID notificationId) {
+        for (RecipientScope scope : scopes) {
+            if (scope.companyId() == null || scope.recipientIds().isEmpty()) {
+                continue;
+            }
+            tenantContextPort.applyTransactionTenantContext(scope.companyId());
+            Optional<NotificationEntity> candidate = notificationRepository
+                    .findByIdAndCompanyId(notificationId, scope.companyId())
+                    .filter(n -> n.getRecipientType() == scope.recipientType()
+                            && scope.recipientIds().contains(n.getRecipientId()));
+            if (candidate.isPresent()) {
+                return candidate.get();
+            }
         }
-        tenantContextPort.applyTransactionTenantContext(scope.companyId());
-        NotificationEntity notification = notificationRepository
-                .findByIdAndCompanyId(notificationId, scope.companyId())
-                .orElseThrow(() -> new ResourceNotFoundException("Notification", notificationId));
-        if (notification.getRecipientType() != scope.recipientType()
-                || !scope.recipientIds().contains(notification.getRecipientId())) {
-            throw new ResourceNotFoundException("Notification", notificationId);
+        throw new ResourceNotFoundException("Notification", notificationId);
+    }
+
+    private Specification<NotificationEntity> buildInboxSpecification(
+            RecipientScope scope,
+            NotificationStatus parsedStatus,
+            NotificationChannel parsedChannel,
+            boolean unread
+    ) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("companyId"), scope.companyId()));
+            predicates.add(cb.equal(root.get("recipientType"), scope.recipientType()));
+            predicates.add(root.get("recipientId").in(scope.recipientIds()));
+            if (parsedStatus != null) {
+                predicates.add(cb.equal(root.get("status"), parsedStatus));
+            }
+            if (parsedChannel != null) {
+                predicates.add(cb.equal(root.get("channel"), parsedChannel));
+            }
+            if (unread) {
+                predicates.add(cb.notEqual(root.get("status"), NotificationStatus.READ));
+                predicates.add(cb.notEqual(root.get("status"), NotificationStatus.CANCELLED));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+    }
+
+    private Comparator<NotificationView> notificationComparator(Sort sort) {
+        Comparator<NotificationView> comparator = null;
+        if (sort != null && sort.isSorted()) {
+            for (Sort.Order order : sort) {
+                Comparator<NotificationView> fieldComp = switch (order.getProperty()) {
+                    case "status" -> Comparator.comparing(
+                            NotificationView::status,
+                            Comparator.nullsLast(String::compareTo)
+                    );
+                    case "notificationType" -> Comparator.comparing(
+                            NotificationView::notificationType,
+                            Comparator.nullsLast(String::compareToIgnoreCase)
+                    );
+                    case "channel" -> Comparator.comparing(
+                            NotificationView::channel,
+                            Comparator.nullsLast(String::compareTo)
+                    );
+                    case "readAt" -> Comparator.comparing(
+                            NotificationView::readAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())
+                    );
+                    default -> Comparator.comparing(
+                            NotificationView::createdAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())
+                    );
+                };
+                if (order.isDescending()) {
+                    fieldComp = fieldComp.reversed();
+                }
+                comparator = comparator == null ? fieldComp : comparator.thenComparing(fieldComp);
+            }
         }
-        return notification;
+        Comparator<NotificationView> tieBreaker = Comparator.comparing(
+                NotificationView::createdAt,
+                Comparator.nullsLast(Comparator.reverseOrder())
+        ).thenComparing(NotificationView::id);
+        return comparator == null ? tieBreaker : comparator.thenComparing(tieBreaker);
     }
 
     private NotificationView toView(NotificationEntity notification) {
@@ -405,31 +543,40 @@ class JpaNotificationService implements NotificationService {
         );
     }
 
-    private RecipientScope requireScope(AuthenticatedPrincipal principal) {
+    private List<RecipientScope> requireScopes(AuthenticatedPrincipal principal) {
         if (principal == null) {
             throw new BadRequestException("AUTHENTICATION_REQUIRED", "An authenticated principal is required");
         }
         if ("CUSTOMER_PORTAL".equals(principal.actorType())) {
-            List<UUID> linkedCustomerIds = customerLookupPort.findLinkedCustomerIds(principal.principalId());
-            if (linkedCustomerIds == null || linkedCustomerIds.isEmpty()) {
-                return new RecipientScope(null, NotificationRecipientType.CUSTOMER, List.of());
+            List<CustomerLookupPort.CustomerPortalLinkSummary> activeLinks =
+                    customerLookupPort.findActivePortalLinks(principal.principalId());
+            if (activeLinks.isEmpty()) {
+                return List.of();
             }
-            CustomerLookupPort.CustomerPortalLinkSummary link = customerLookupPort
-                    .requireActivePortalCustomerLink(principal.principalId(), linkedCustomerIds.getFirst());
-            return new RecipientScope(
-                    link.companyId(),
-                    NotificationRecipientType.CUSTOMER,
-                    List.copyOf(new LinkedHashSet<>(linkedCustomerIds))
-            );
+            Map<UUID, Set<UUID>> customerIdsByCompany = new LinkedHashMap<>();
+            for (CustomerLookupPort.CustomerPortalLinkSummary link : activeLinks) {
+                customerIdsByCompany
+                        .computeIfAbsent(link.companyId(), ignored -> new LinkedHashSet<>())
+                        .add(link.customerId());
+            }
+            List<RecipientScope> scopes = new ArrayList<>(customerIdsByCompany.size());
+            for (Map.Entry<UUID, Set<UUID>> entry : customerIdsByCompany.entrySet()) {
+                scopes.add(new RecipientScope(
+                        entry.getKey(),
+                        NotificationRecipientType.CUSTOMER,
+                        List.copyOf(entry.getValue())
+                ));
+            }
+            return List.copyOf(scopes);
         }
         if (principal.activeCompanyId() == null) {
             throw new BadRequestException("COMPANY_CONTEXT_REQUIRED", "An active company context is required");
         }
-        return new RecipientScope(
+        return List.of(new RecipientScope(
                 principal.activeCompanyId(),
                 NotificationRecipientType.INTERNAL_USER,
                 List.of(principal.principalId())
-        );
+        ));
     }
 
     private PagedResponse<NotificationView> emptyPage(Integer page, Integer size) {

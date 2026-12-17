@@ -61,6 +61,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Component
 class JpaInventoryOperationsHandler {
@@ -152,7 +154,8 @@ class JpaInventoryOperationsHandler {
                 null,
                 null,
                 MovementType.RECEIPT,
-                "INVENTORY_STOCK_RECEIVED"
+                "INVENTORY_STOCK_RECEIVED",
+                false
         );
     }
 
@@ -188,7 +191,8 @@ class JpaInventoryOperationsHandler {
                 command.originCostLayerId(),
                 command.costSourceReferenceId(),
                 MovementType.RETURN_RECEIPT,
-                "INVENTORY_RETURN_RESTOCKED"
+                "INVENTORY_RETURN_RESTOCKED",
+                true
         );
     }
 
@@ -198,7 +202,8 @@ class JpaInventoryOperationsHandler {
             UUID originCostLayerId,
             UUID costSourceReferenceId,
             MovementType primaryMovementType,
-            String auditAction
+            String auditAction,
+            boolean allowDispatchedSerialReentry
     ) {
         UUID companyId = command.companyId();
         CompanyView company = companyManagementPort.requireActiveCompany(companyId);
@@ -220,6 +225,14 @@ class JpaInventoryOperationsHandler {
         }
         String currency = resolveCurrency(command.currency(), company.defaultCurrency());
         helper.validateBatchAndExpiryInputs(tracking, command.batchNumber(), command.expiryDate(), true);
+        if (command.manufactureDate() != null
+                && command.expiryDate() != null
+                && command.expiryDate().isBefore(command.manufactureDate())) {
+            throw new BusinessRuleException(
+                    "INVALID_BATCH_DATES",
+                    "Expiry date cannot be earlier than manufacture date"
+            );
+        }
 
         List<String> acceptedSerials = acceptedQty.compareTo(BigDecimal.ZERO) > 0
                 ? helper.normalizeAndValidateSerials(tracking, acceptedQty, command.acceptedSerialNumbers(), true)
@@ -378,32 +391,18 @@ class JpaInventoryOperationsHandler {
         ));
 
         if (tracking.serialTrackingEnabled() && !allSerials.isEmpty()) {
-            if (serialRepository.existsByCompanyIdAndProductVariantIdAndSerialNumberIn(
-                    companyId, command.productVariantId(), allSerials)) {
-                throw new ConflictException(
-                        "DUPLICATE_SERIAL_NUMBER",
-                        "One or more serial numbers already exist for this product variant"
-                );
-            }
-            UUID batchId = batch != null ? batch.getId() : null;
-            List<InventorySerialItemEntity> items = new ArrayList<>(allSerials.size());
-            for (String sn : acceptedSerials) {
-                items.add(new InventorySerialItemEntity(
-                        companyId, command.warehouseId(), command.productVariantId(), batchId, sn, layer.id()));
-            }
-            for (String sn : damagedSerials) {
-                InventorySerialItemEntity s = new InventorySerialItemEntity(
-                        companyId, command.warehouseId(), command.productVariantId(), batchId, sn, layer.id());
-                s.markDamaged();
-                items.add(s);
-            }
-            for (String sn : quarantinedSerials) {
-                InventorySerialItemEntity s = new InventorySerialItemEntity(
-                        companyId, command.warehouseId(), command.productVariantId(), batchId, sn, layer.id());
-                s.markQuarantined();
-                items.add(s);
-            }
-            serialRepository.saveAll(items);
+            applyReceiptSerialItems(
+                    companyId,
+                    command.warehouseId(),
+                    command.productVariantId(),
+                    batch != null ? batch.getId() : null,
+                    layer.id(),
+                    allSerials,
+                    acceptedSerials,
+                    damagedSerials,
+                    quarantinedSerials,
+                    allowDispatchedSerialReentry
+            );
         }
 
         outboxEventPublisher.publish(new OutboxEventRequest(
@@ -1371,6 +1370,77 @@ class JpaInventoryOperationsHandler {
             s.markDispatched();
         }
         return serialRepository.saveAll(selected);
+    }
+
+    private void applyReceiptSerialItems(
+            UUID companyId,
+            UUID warehouseId,
+            UUID variantId,
+            UUID batchId,
+            UUID costLayerId,
+            List<String> allSerials,
+            List<String> acceptedSerials,
+            List<String> damagedSerials,
+            List<String> quarantinedSerials,
+            boolean allowDispatchedSerialReentry
+    ) {
+        Map<String, InventorySerialItemEntity> existingBySerial = allowDispatchedSerialReentry
+                ? serialRepository.findBySerialNumbersForUpdate(companyId, variantId, allSerials).stream()
+                        .collect(Collectors.toMap(InventorySerialItemEntity::getSerialNumber, Function.identity()))
+                : Map.of();
+
+        if (!allowDispatchedSerialReentry
+                && serialRepository.existsByCompanyIdAndProductVariantIdAndSerialNumberIn(
+                        companyId, variantId, allSerials)) {
+            throw new ConflictException(
+                    "DUPLICATE_SERIAL_NUMBER",
+                    "One or more serial numbers already exist for this product variant"
+            );
+        }
+
+        List<InventorySerialItemEntity> items = new ArrayList<>(allSerials.size());
+        addReceiptSerialBucket(items, existingBySerial, companyId, warehouseId, variantId, batchId, costLayerId,
+                acceptedSerials, SerialItemStatus.AVAILABLE);
+        addReceiptSerialBucket(items, existingBySerial, companyId, warehouseId, variantId, batchId, costLayerId,
+                damagedSerials, SerialItemStatus.DAMAGED);
+        addReceiptSerialBucket(items, existingBySerial, companyId, warehouseId, variantId, batchId, costLayerId,
+                quarantinedSerials, SerialItemStatus.QUARANTINED);
+        serialRepository.saveAll(items);
+    }
+
+    private void addReceiptSerialBucket(
+            List<InventorySerialItemEntity> target,
+            Map<String, InventorySerialItemEntity> existingBySerial,
+            UUID companyId,
+            UUID warehouseId,
+            UUID variantId,
+            UUID batchId,
+            UUID costLayerId,
+            List<String> serials,
+            SerialItemStatus targetStatus
+    ) {
+        for (String sn : serials) {
+            InventorySerialItemEntity existing = existingBySerial.get(sn);
+            if (existing != null) {
+                if (existing.getStatus() != SerialItemStatus.DISPATCHED) {
+                    throw new ConflictException(
+                            "DUPLICATE_SERIAL_NUMBER",
+                            "Serial number " + sn + " already exists in inventory with status " + existing.getStatus()
+                    );
+                }
+                existing.returnToWarehouse(warehouseId, batchId, costLayerId, targetStatus);
+                target.add(existing);
+                continue;
+            }
+            InventorySerialItemEntity item = new InventorySerialItemEntity(
+                    companyId, warehouseId, variantId, batchId, sn, costLayerId);
+            if (targetStatus == SerialItemStatus.DAMAGED) {
+                item.markDamaged();
+            } else if (targetStatus == SerialItemStatus.QUARANTINED) {
+                item.markQuarantined();
+            }
+            target.add(item);
+        }
     }
 
     private ReservationReferenceType parseReferenceType(String raw) {

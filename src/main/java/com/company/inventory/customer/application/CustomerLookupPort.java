@@ -23,6 +23,8 @@ public interface CustomerLookupPort {
 
     List<UUID> findLinkedCustomerIds(UUID customerAccountId);
 
+    List<CustomerPortalLinkSummary> findActivePortalLinks(UUID customerAccountId);
+
     record CustomerPortalLinkSummary(
             UUID customerAccountId,
             UUID customerId,

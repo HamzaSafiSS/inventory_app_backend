@@ -14,9 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -65,16 +67,24 @@ class JpaOrderDeliveryAdapter implements OrderDeliveryPort {
         if (linkedCustomerIds == null || linkedCustomerIds.isEmpty()) {
             return Optional.empty();
         }
-        CustomerPortalLinkSummary link = customerLookupPort.requireActivePortalCustomerLink(
-                customerAccountId, linkedCustomerIds.getFirst()
-        );
-        tenantContextPort.applyTransactionTenantContext(link.companyId());
-        return orderRepository.findByIdAndCompanyId(orderId, link.companyId())
-                .filter(o -> linkedCustomerIds.contains(o.getCustomerId()))
-                .map(o -> toView(
+        Set<UUID> allowedCustomerIds = new HashSet<>(linkedCustomerIds);
+        List<CustomerPortalLinkSummary> activeLinks = customerLookupPort.findActivePortalLinks(customerAccountId);
+        for (CustomerPortalLinkSummary link : activeLinks) {
+            if (!allowedCustomerIds.contains(link.customerId())) {
+                continue;
+            }
+            tenantContextPort.applyTransactionTenantContext(link.companyId());
+            Optional<SalesOrderEntity> found = orderRepository.findByIdAndCompanyId(orderId, link.companyId())
+                    .filter(o -> o.getCustomerId().equals(link.customerId()));
+            if (found.isPresent()) {
+                SalesOrderEntity o = found.get();
+                return Optional.of(toView(
                         o,
                         itemRepository.findAllByCompanyIdAndSalesOrderIdOrderByCreatedAtAsc(o.getCompanyId(), o.getId())
                 ));
+            }
+        }
+        return Optional.empty();
     }
 
     @Override

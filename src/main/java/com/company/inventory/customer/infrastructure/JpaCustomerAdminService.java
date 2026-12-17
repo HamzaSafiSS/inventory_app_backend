@@ -616,6 +616,40 @@ class JpaCustomerAdminService implements CustomerAdminService, CustomerLookupPor
                 .toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerPortalLinkSummary> findActivePortalLinks(UUID customerAccountId) {
+        tenantContextPort.applyTransactionCustomerAccountContext(customerAccountId);
+        tenantContextPort.applyTransactionRlsScope("CUSTOMER_PORTAL");
+        List<CustomerAccountLinkEntity> links = customerAccountLinkRepository
+                .findAllByCustomerAccountIdAndLinkStatusOrderByLinkedAtAsc(
+                        customerAccountId, CustomerLinkStatus.ACTIVE);
+        if (links.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, CustomerPortalLinkSummary> activeByCustomerId = new LinkedHashMap<>();
+        for (CustomerAccountLinkEntity link : links) {
+            if (activeByCustomerId.containsKey(link.getCustomerId())) {
+                continue;
+            }
+            tenantContextPort.applyTransactionTenantContext(link.getCompanyId());
+            customerRepository.findByIdAndCompanyId(link.getCustomerId(), link.getCompanyId())
+                    .filter(customer -> customer.getStatus() == CustomerStatus.ACTIVE)
+                    .ifPresent(customer -> activeByCustomerId.put(
+                            customer.getId(),
+                            new CustomerPortalLinkSummary(
+                                    customerAccountId,
+                                    customer.getId(),
+                                    customer.getCompanyId(),
+                                    customer.getCustomerName(),
+                                    customer.getCustomerType().name(),
+                                    customer.getStatus().name()
+                            )
+                    ));
+        }
+        return List.copyOf(activeByCustomerId.values());
+    }
+
     private void clearExistingDefaultAddress(UUID companyId, UUID customerId, UUID excludeAddressId) {
         addressRepository.findByCompanyIdAndCustomerIdAndIsDefaultTrue(companyId, customerId)
                 .filter(existing -> excludeAddressId == null || !existing.getId().equals(excludeAddressId))

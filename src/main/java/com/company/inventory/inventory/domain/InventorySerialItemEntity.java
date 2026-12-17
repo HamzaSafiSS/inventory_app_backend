@@ -112,6 +112,23 @@ public class InventorySerialItemEntity extends TenantScopedEntity {
         this.status = targetStatus;
     }
 
+    /**
+     * Re-admits a previously dispatched serial item into the receiving warehouse on return inspection.
+     */
+    public void returnToWarehouse(
+            UUID receivingWarehouseId,
+            UUID returnedBatchId,
+            UUID newCostLayerId,
+            SerialItemStatus targetStatus
+    ) {
+        this.warehouseId = receivingWarehouseId;
+        this.batchId = returnedBatchId;
+        this.costLayerId = newCostLayerId;
+        this.reservationId = null;
+        this.transferId = null;
+        this.status = targetStatus;
+    }
+
     public void markLostInTransfer() {
         this.status = SerialItemStatus.ADJUSTED_OUT;
         this.transferId = null;

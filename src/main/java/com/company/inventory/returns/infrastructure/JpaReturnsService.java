@@ -470,12 +470,12 @@ class JpaReturnsService implements ReturnsService {
                         item.getCurrency(),
                         originCostLayerId,
                         item.getId(),
-                        null,
-                        null,
-                        null,
-                        List.of(),
-                        List.of(),
-                        List.of(),
+                        helper.trimToNull(itemCommand.batchNumber()),
+                        itemCommand.manufactureDate(),
+                        itemCommand.expiryDate(),
+                        safeSerials(itemCommand.restockedSerialNumbers()),
+                        safeSerials(itemCommand.damagedSerialNumbers()),
+                        safeSerials(itemCommand.quarantinedSerialNumbers()),
                         request.getId(),
                         request.getReturnNumber(),
                         "Customer return receipt for " + request.getReturnNumber(),
@@ -483,6 +483,15 @@ class JpaReturnsService implements ReturnsService {
                         principal.actorType(),
                         ipAddress
                 ));
+            } else if (hasAnyNonBlankSerial(
+                    itemCommand.restockedSerialNumbers(),
+                    itemCommand.damagedSerialNumbers(),
+                    itemCommand.quarantinedSerialNumbers()
+            )) {
+                throw new BusinessRuleException(
+                        "SERIAL_COUNT_MISMATCH",
+                        "Serial numbers cannot be provided when no returned units enter inventory"
+                );
             }
 
             item.recordInspection(received, restocked, damaged, quarantined, rejected, unitCost, originCostLayerId);
@@ -977,6 +986,20 @@ class JpaReturnsService implements ReturnsService {
                 payload,
                 ipAddress
         ));
+    }
+
+    private static List<String> safeSerials(List<String> serials) {
+        return serials != null ? serials : List.of();
+    }
+
+    private static boolean hasAnyNonBlankSerial(
+            List<String> restocked,
+            List<String> damaged,
+            List<String> quarantined
+    ) {
+        return List.of(safeSerials(restocked), safeSerials(damaged), safeSerials(quarantined)).stream()
+                .flatMap(List::stream)
+                .anyMatch(s -> s != null && !s.isBlank());
     }
 
     private static BigDecimal nonNegative(BigDecimal raw, String fieldName) {

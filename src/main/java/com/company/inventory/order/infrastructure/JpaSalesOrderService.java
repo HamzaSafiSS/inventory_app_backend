@@ -41,7 +41,9 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +54,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -539,19 +542,53 @@ class JpaSalesOrderService implements SalesOrderService, OrderMaintenancePort {
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrderView> listPortalOrders(AuthenticatedPrincipal principal, Pageable pageable) {
         requireCustomerPortalPrincipal(principal);
-        List<UUID> customerIds = customerLookupPort.findLinkedCustomerIds(principal.principalId());
-        if (customerIds.isEmpty()) {
+        List<CustomerPortalLinkSummary> activeLinks = customerLookupPort.findActivePortalLinks(principal.principalId());
+        if (activeLinks.isEmpty()) {
             return PagedResponse.from(Page.empty(pageable));
         }
-        CustomerPortalLinkSummary firstLink = customerLookupPort.requireActivePortalCustomerLink(
-                principal.principalId(), customerIds.getFirst());
-        tenantContextPort.applyTransactionTenantContext(firstLink.companyId());
+        Map<UUID, Set<UUID>> customerIdsByCompany = new LinkedHashMap<>();
+        for (CustomerPortalLinkSummary link : activeLinks) {
+            customerIdsByCompany
+                    .computeIfAbsent(link.companyId(), ignored -> new LinkedHashSet<>())
+                    .add(link.customerId());
+        }
 
-        Specification<SalesOrderEntity> spec = (root, query, cb) -> cb.and(
-                cb.equal(root.get("companyId"), firstLink.companyId()),
-                root.get("customerId").in(customerIds)
-        );
-        return PagedResponse.from(orderRepository.findAll(spec, pageable).map(helper::toOrderView));
+        if (customerIdsByCompany.size() == 1) {
+            Map.Entry<UUID, Set<UUID>> single = customerIdsByCompany.entrySet().iterator().next();
+            UUID companyId = single.getKey();
+            Set<UUID> customerIds = single.getValue();
+            tenantContextPort.applyTransactionTenantContext(companyId);
+            Specification<SalesOrderEntity> spec = (root, query, cb) -> cb.and(
+                    cb.equal(root.get("companyId"), companyId),
+                    root.get("customerId").in(customerIds)
+            );
+            return PagedResponse.from(orderRepository.findAll(spec, pageable).map(helper::toOrderView));
+        }
+
+        Map<UUID, SalesOrderView> deduplicatedById = new LinkedHashMap<>();
+        for (Map.Entry<UUID, Set<UUID>> entry : customerIdsByCompany.entrySet()) {
+            UUID companyId = entry.getKey();
+            Set<UUID> customerIds = entry.getValue();
+            tenantContextPort.applyTransactionTenantContext(companyId);
+            Specification<SalesOrderEntity> spec = (root, query, cb) -> cb.and(
+                    cb.equal(root.get("companyId"), companyId),
+                    root.get("customerId").in(customerIds)
+            );
+            for (SalesOrderEntity entity : orderRepository.findAll(spec, pageable.getSort())) {
+                deduplicatedById.putIfAbsent(entity.getId(), helper.toOrderView(entity));
+            }
+        }
+
+        List<SalesOrderView> combined = new ArrayList<>(deduplicatedById.values());
+        combined.sort(portalOrderComparator(pageable.getSort()));
+        if (pageable.isUnpaged()) {
+            return PagedResponse.from(new PageImpl<>(combined, pageable, combined.size()));
+        }
+        int total = combined.size();
+        int fromIndex = (int) Math.min(pageable.getOffset(), total);
+        int toIndex = Math.min(fromIndex + pageable.getPageSize(), total);
+        List<SalesOrderView> slice = combined.subList(fromIndex, toIndex);
+        return PagedResponse.from(new PageImpl<>(slice, pageable, total));
     }
 
     @Override
@@ -918,20 +955,50 @@ class JpaSalesOrderService implements SalesOrderService, OrderMaintenancePort {
     }
 
     private SalesOrderEntity findOrderForPortalPrincipal(UUID customerAccountId, UUID orderId) {
-        List<UUID> linkedCustomerIds = customerLookupPort.findLinkedCustomerIds(customerAccountId);
-        for (UUID customerId : linkedCustomerIds) {
-            CustomerPortalLinkSummary link = customerLookupPort.requireActivePortalCustomerLink(
-                    customerAccountId, customerId);
+        List<CustomerPortalLinkSummary> activeLinks = customerLookupPort.findActivePortalLinks(customerAccountId);
+        for (CustomerPortalLinkSummary link : activeLinks) {
             tenantContextPort.applyTransactionTenantContext(link.companyId());
             SalesOrderEntity found = orderRepository.findByIdAndCompanyId(orderId, link.companyId()).orElse(null);
-            if (found != null) {
-                if (!found.getCustomerId().equals(customerId)) {
-                    continue;
-                }
+            if (found != null && found.getCustomerId().equals(link.customerId())) {
                 return found;
             }
         }
         throw new ForbiddenException("CUSTOMER_ACCESS_DENIED", "You do not have access to this order");
+    }
+
+    private Comparator<SalesOrderView> portalOrderComparator(Sort sort) {
+        Comparator<SalesOrderView> comparator = null;
+        if (sort != null && sort.isSorted()) {
+            for (Sort.Order order : sort) {
+                Comparator<SalesOrderView> fieldComp = switch (order.getProperty()) {
+                    case "orderNumber" -> Comparator.comparing(
+                            SalesOrderView::orderNumber,
+                            Comparator.nullsLast(String::compareToIgnoreCase)
+                    );
+                    case "status" -> Comparator.comparing(
+                            SalesOrderView::status,
+                            Comparator.nullsLast(String::compareTo)
+                    );
+                    case "createdAt" -> Comparator.comparing(
+                            SalesOrderView::createdAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())
+                    );
+                    default -> Comparator.comparing(
+                            SalesOrderView::createdAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())
+                    );
+                };
+                if (order.isDescending()) {
+                    fieldComp = fieldComp.reversed();
+                }
+                comparator = comparator == null ? fieldComp : comparator.thenComparing(fieldComp);
+            }
+        }
+        Comparator<SalesOrderView> tieBreaker = Comparator.comparing(
+                SalesOrderView::createdAt,
+                Comparator.nullsLast(Comparator.reverseOrder())
+        ).thenComparing(SalesOrderView::id);
+        return comparator == null ? tieBreaker : comparator.thenComparing(tieBreaker);
     }
 
     private void requireCustomerPortalPrincipal(AuthenticatedPrincipal principal) {

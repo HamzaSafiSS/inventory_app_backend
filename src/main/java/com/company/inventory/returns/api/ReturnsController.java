@@ -29,6 +29,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -45,6 +46,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -220,7 +222,13 @@ public class ReturnsController {
                                 i.quarantinedQuantity(),
                                 i.rejectedQuantity(),
                                 i.disposition(),
-                                i.inspectionNotes()
+                                i.inspectionNotes(),
+                                i.batchNumber(),
+                                i.manufactureDate(),
+                                i.expiryDate(),
+                                i.restockedSerialNumbers(),
+                                i.damagedSerialNumbers(),
+                                i.quarantinedSerialNumbers()
                         ))
                         .toList(),
                 request.notes()
@@ -275,7 +283,13 @@ public class ReturnsController {
             @DecimalMin(value = "0", message = "quarantinedQuantity must not be negative") BigDecimal quarantinedQuantity,
             @DecimalMin(value = "0", message = "rejectedQuantity must not be negative") BigDecimal rejectedQuantity,
             @NotBlank String disposition,
-            String inspectionNotes
+            String inspectionNotes,
+            @Size(max = 100) String batchNumber,
+            LocalDate manufactureDate,
+            LocalDate expiryDate,
+            List<@NotBlank String> restockedSerialNumbers,
+            List<@NotBlank String> damagedSerialNumbers,
+            List<@NotBlank String> quarantinedSerialNumbers
     ) {
     }
 

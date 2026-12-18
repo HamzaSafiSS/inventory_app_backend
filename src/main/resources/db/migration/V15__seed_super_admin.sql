@@ -17,10 +17,10 @@ INSERT INTO users (
 )
 SELECT
     '00000000-0000-0000-0003-000000000001'::uuid,
-    'Platform Super Administrator',
+    'Hamza Safi',
     'superadmin@enterpriseinventory.com',
     NULL,
-    '$2a$12$nrq7cywnyKx2zWwPYC3neeWKZau7Xcbuu1p1ZRME6COIP1ORCVskG',
+    '$2a$12$7/Qb3C3CMt/K.2NLH/ESY.FO9pMM06YzyD/VetcjWxtEzIwdQHmuy',
     'ACTIVE',
     TRUE,
     FALSE,
@@ -54,4 +54,3 @@ WHERE LOWER(u.email) = 'superadmin@enterpriseinventory.com'
 ON CONFLICT (user_id, role_id) DO NOTHING;
 
 SELECT set_config('app.rls_scope', '', true);
-

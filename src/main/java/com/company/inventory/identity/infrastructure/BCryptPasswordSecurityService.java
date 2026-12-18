@@ -43,39 +43,11 @@ class BCryptPasswordSecurityService implements PasswordSecurityPort {
         if (rawPassword == null || rawPassword.isBlank()) {
             throw new BadRequestException("WEAK_PASSWORD", "Password is required");
         }
-        if (!rawPassword.equals(rawPassword.trim())) {
-            throw new BadRequestException("WEAK_PASSWORD", "Password must not start or end with whitespace");
-        }
         if (rawPassword.length() < passwordProperties.minLength() || rawPassword.length() > passwordProperties.maxLength()) {
             throw new BadRequestException(
                     "WEAK_PASSWORD",
                     "Password must be between " + passwordProperties.minLength()
                             + " and " + passwordProperties.maxLength() + " characters"
-            );
-        }
-
-        boolean hasUpper = false;
-        boolean hasLower = false;
-        boolean hasDigit = false;
-        boolean hasSpecial = false;
-
-        for (int i = 0; i < rawPassword.length(); i++) {
-            char ch = rawPassword.charAt(i);
-            if (Character.isUpperCase(ch)) {
-                hasUpper = true;
-            } else if (Character.isLowerCase(ch)) {
-                hasLower = true;
-            } else if (Character.isDigit(ch)) {
-                hasDigit = true;
-            } else if (!Character.isWhitespace(ch)) {
-                hasSpecial = true;
-            }
-        }
-
-        if (!hasUpper || !hasLower || !hasDigit || !hasSpecial) {
-            throw new BadRequestException(
-                    "WEAK_PASSWORD",
-                    "Password must include at least one uppercase letter, one lowercase letter, one digit, and one special character"
             );
         }
     }

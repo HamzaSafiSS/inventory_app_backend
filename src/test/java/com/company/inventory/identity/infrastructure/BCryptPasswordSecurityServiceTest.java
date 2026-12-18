@@ -32,20 +32,22 @@ class BCryptPasswordSecurityServiceTest {
     }
 
     @Test
-    void enforcesPasswordComplexityPolicy() {
-        assertThatThrownBy(() -> service.validatePasswordPolicy("short1!A"))
+    void enforcesPasswordLengthPolicy() {
+        assertThatThrownBy(() -> service.validatePasswordPolicy(""))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> service.validatePasswordPolicy("alllowercase1!"))
+        assertThatThrownBy(() -> service.validatePasswordPolicy("   "))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> service.validatePasswordPolicy("ALLUPPERCASE1!"))
+        assertThatThrownBy(() -> service.validatePasswordPolicy("123"))
                 .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> service.validatePasswordPolicy("NoDigitsHere!!"))
-                .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> service.validatePasswordPolicy("NoSpecialChar12"))
-                .isInstanceOf(BadRequestException.class);
-        assertThatThrownBy(() -> service.validatePasswordPolicy(" LeadingSpace1!A"))
+        assertThatThrownBy(() -> service.validatePasswordPolicy("a".repeat(129)))
                 .isInstanceOf(BadRequestException.class);
 
+        assertThatCode(() -> service.validatePasswordPolicy("1234"))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> service.validatePasswordPolicy("abcd"))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> service.validatePasswordPolicy("!@#$"))
+                .doesNotThrowAnyException();
         assertThatCode(() -> service.validatePasswordPolicy("ValidPass!2026"))
                 .doesNotThrowAnyException();
         assertThatCode(() -> service.verifyDummyPassword("AnyInput"))

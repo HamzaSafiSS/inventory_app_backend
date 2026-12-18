@@ -42,7 +42,7 @@ public record SecurityProperties(
     }
 
     public record PasswordProperties(
-            @Min(8) @Max(64) int minLength,
+            @Min(4) @Max(64) int minLength,
             @Min(64) @Max(256) int maxLength,
             @Min(4) @Max(16) int bcryptStrength
     ) {

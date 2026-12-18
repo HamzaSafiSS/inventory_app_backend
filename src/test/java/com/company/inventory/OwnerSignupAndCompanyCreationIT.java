@@ -1,6 +1,7 @@
 package com.company.inventory;
 
 import com.company.inventory.common.api.ApiPaths;
+import com.company.inventory.identity.application.PlatformProvisioningPort;
 import com.company.inventory.testing.PostgresIntegrationTest;
 import com.company.inventory.testing.TestAuthNotificationConfig;
 import org.junit.jupiter.api.Test;
@@ -39,13 +40,32 @@ class OwnerSignupAndCompanyCreationIT {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private PlatformProvisioningPort platformProvisioningPort;
+
     @Test
-    void seededSuperAdminCanLoginAndManagePlatform() throws Exception {
+    void seededSuperAdminExistsAndSuperAdminCanLoginAndManagePlatform() throws Exception {
+        Integer seededCount = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM users u
+                JOIN platform_role_assignments pra ON pra.user_id = u.id AND pra.status = 'ACTIVE'
+                JOIN roles r ON r.id = pra.role_id AND r.role_code = 'SUPER_ADMINISTRATOR'
+                WHERE LOWER(u.email) = 'superadmin@enterpriseinventory.com'
+                  AND u.account_status = 'ACTIVE'
+                """,
+                Integer.class
+        );
+        assertThat(seededCount).isEqualTo(1);
+
+        String superEmail = "it-super-" + shortRand() + "@platform.et";
+        platformProvisioningPort.provisionSuperAdmin("IT SuperAdmin", superEmail, STRONG_PASS);
+
         MvcResult loginRes = mockMvc.perform(post(ApiPaths.AUTH_BASE + "/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of(
-                                "email", "superadmin@enterpriseinventory.com",
-                                "password", "SuperAdmin!2026"
+                                "email", superEmail,
+                                "password", STRONG_PASS
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.user.actorType").value("SUPER_ADMIN"))
@@ -87,7 +107,17 @@ class OwnerSignupAndCompanyCreationIT {
                         ))))
                 .andExpect(status().isUnauthorized());
 
-        // 1. Register as a Company Owner
+        // 1. Register as a Company Owner (supports 4+ character passwords including numbers only)
+        mockMvc.perform(post(ApiPaths.AUTH_BASE + "/register-owner")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "fullName", "Numeric Pass Owner",
+                                "email", "num-" + ownerEmail,
+                                "password", "1234"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.companyOwner").value(true));
+
         mockMvc.perform(post(ApiPaths.AUTH_BASE + "/register-owner")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of(

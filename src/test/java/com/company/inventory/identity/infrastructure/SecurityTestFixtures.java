@@ -24,7 +24,7 @@ final class SecurityTestFixtures {
                         true,
                         "Lax"
                 ),
-                new SecurityProperties.PasswordProperties(10, 128, 10),
+                new SecurityProperties.PasswordProperties(4, 128, 10),
                 new SecurityProperties.LockoutProperties(5, 15, 15),
                 new SecurityProperties.RateLimitProperties(30, 5, 15),
                 new SecurityProperties.TokenTtlProperties(30, 1440, 4320, 30),

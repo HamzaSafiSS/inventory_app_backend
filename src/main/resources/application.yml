@@ -78,7 +78,7 @@ app:
       secure: ${COOKIE_SECURE:true}
       same-site: ${COOKIE_SAME_SITE:Lax}
     password:
-      min-length: 10
+      min-length: 4
       max-length: 128
       bcrypt-strength: 12
     lockout:

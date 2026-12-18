@@ -35,6 +35,9 @@ public class UserEntity extends BaseEntity {
     @Column(name = "is_phone_verified", nullable = false)
     private boolean phoneVerified;
 
+    @Column(name = "is_company_owner", nullable = false)
+    private boolean companyOwner;
+
     @Column(name = "failed_login_attempts", nullable = false)
     private int failedLoginAttempts;
 
@@ -58,6 +61,18 @@ public class UserEntity extends BaseEntity {
             AccountStatus accountStatus,
             boolean emailVerified
     ) {
+        this(fullName, email, phoneNumber, passwordHash, accountStatus, emailVerified, false);
+    }
+
+    public UserEntity(
+            String fullName,
+            String email,
+            String phoneNumber,
+            String passwordHash,
+            AccountStatus accountStatus,
+            boolean emailVerified,
+            boolean companyOwner
+    ) {
         this.fullName = fullName;
         this.email = email;
         this.phoneNumber = phoneNumber;
@@ -65,6 +80,7 @@ public class UserEntity extends BaseEntity {
         this.accountStatus = accountStatus;
         this.emailVerified = emailVerified;
         this.phoneVerified = false;
+        this.companyOwner = companyOwner;
         this.failedLoginAttempts = 0;
         if (passwordHash != null) {
             this.passwordChangedAt = Instant.now();
@@ -150,6 +166,10 @@ public class UserEntity extends BaseEntity {
 
     public boolean isPhoneVerified() {
         return phoneVerified;
+    }
+
+    public boolean isCompanyOwner() {
+        return companyOwner;
     }
 
     public int getFailedLoginAttempts() {

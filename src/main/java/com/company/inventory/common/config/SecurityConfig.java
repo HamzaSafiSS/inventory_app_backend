@@ -171,6 +171,7 @@ public class SecurityConfig {
 
                     auth.requestMatchers(HttpMethod.POST,
                             ApiPaths.AUTH_BASE + "/register",
+                            ApiPaths.AUTH_BASE + "/register-owner",
                             ApiPaths.AUTH_BASE + "/login",
                             ApiPaths.AUTH_BASE + "/refresh",
                             ApiPaths.AUTH_BASE + "/logout",

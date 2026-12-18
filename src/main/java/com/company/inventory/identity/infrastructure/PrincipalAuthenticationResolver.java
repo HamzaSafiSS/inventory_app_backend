@@ -127,7 +127,8 @@ class PrincipalAuthenticationResolver {
                     Set.of(),
                     Set.of(),
                     Set.of(),
-                    false
+                    false,
+                    PrincipalType.INTERNAL_USER.name().equals(claims.actorType()) && user.isCompanyOwner()
             );
         }
 
@@ -169,7 +170,8 @@ class PrincipalAuthenticationResolver {
                 membership.permissionCodes(),
                 scope.allowedBranchIds(),
                 scope.allowedWarehouseIds(),
-                scope.companyWideAccess()
+                scope.companyWideAccess(),
+                !PrincipalType.SUPER_ADMIN.name().equals(claims.actorType()) && user.isCompanyOwner()
         );
     }
 

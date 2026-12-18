@@ -79,6 +79,19 @@ public class AuthController {
                 .body(ApiResponse.ok("Account registered and pending activation", created));
     }
 
+    @PostMapping(ApiPaths.AUTH_BASE + "/register-owner")
+    @Operation(summary = "Register a new Company Owner account")
+    public ResponseEntity<ApiResponse<EmployeeAuthService.UserProfileView>> registerOwner(
+            @Valid @RequestBody EmployeeAuthService.RegisterCompanyOwnerCommand command,
+            HttpServletRequest request
+    ) {
+        EmployeeAuthService.UserProfileView created = employeeAuthService.registerCompanyOwner(
+                command, HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Company owner account registered successfully", created));
+    }
+
     @PostMapping(ApiPaths.AUTH_BASE + "/login")
     @Operation(summary = "Authenticate internal user or platform administrator")
     public ResponseEntity<ApiResponse<EmployeeAuthService.AuthTokenResponse>> login(

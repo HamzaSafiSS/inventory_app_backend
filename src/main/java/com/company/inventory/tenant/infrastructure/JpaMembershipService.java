@@ -306,6 +306,47 @@ class JpaMembershipService implements MembershipService {
 
     @Override
     @Transactional
+    public CompanyMembershipView provisionOwnerMembership(UUID companyId, UUID ownerUserId, String ipAddress) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        tenantContextPort.applyTransactionUserContext(ownerUserId);
+
+        CompanyEntity company = companyRepository.findById(companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Company", companyId));
+        if (company.getStatus() != CompanyStatus.ACTIVE) {
+            throw new BusinessRuleException("COMPANY_NOT_ACTIVE", "Target company is not active");
+        }
+
+        RoleEntity ownerRole = roleRepository.findByRoleCodeAndCompanyIdIsNull(SystemRoleCodes.COMPANY_OWNER)
+                .orElseThrow(() -> new IllegalStateException("COMPANY_OWNER system role seed missing"));
+
+        Instant now = Instant.now();
+        MembershipEntity membership = membershipRepository.findByUserIdAndCompanyId(ownerUserId, companyId)
+                .orElseGet(() -> new MembershipEntity(companyId, ownerUserId, MembershipStatus.ACTIVE, now, ownerUserId));
+        membership.activate(now);
+        MembershipEntity saved = membershipRepository.save(membership);
+
+        membershipRoleRepository.deleteAllByCompanyIdAndMembershipId(companyId, saved.getId());
+        membershipRoleRepository.flush();
+        membershipRoleRepository.save(new MembershipRoleEntity(companyId, saved.getId(), ownerRole.getId(), ownerUserId, now));
+
+        Set<String> assignedRoleCodes = Set.of(SystemRoleCodes.COMPANY_OWNER);
+        auditEventPublisher.record(AuditEventRequest.success(
+                companyId,
+                ownerUserId,
+                "INTERNAL_USER",
+                "MEMBERSHIP_PROVISIONED",
+                "Membership",
+                saved.getId(),
+                null,
+                Map.of("targetUserId", ownerUserId, "roles", assignedRoleCodes, "status", saved.getStatus().name()),
+                ipAddress
+        ));
+
+        return toCompanyMembershipView(saved, assignedRoleCodes);
+    }
+
+    @Override
+    @Transactional
     public CompanyMembershipView activateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         MembershipEntity membership = membershipRepository.findByIdAndCompanyId(membershipId, companyId)

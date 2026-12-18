@@ -10,6 +10,7 @@ import com.company.inventory.common.exception.ResourceNotFoundException;
 import com.company.inventory.tenant.application.CompanyManagementPort;
 import com.company.inventory.tenant.application.CompanyView;
 import com.company.inventory.tenant.application.CreateCompanyCommand;
+import com.company.inventory.tenant.application.MembershipService;
 import com.company.inventory.tenant.application.TenantContextPort;
 import com.company.inventory.tenant.application.UpdateCompanyCommand;
 import com.company.inventory.tenant.domain.CompanyEntity;
@@ -36,17 +37,20 @@ class JpaCompanyManagementService implements CompanyManagementPort {
 
     private final CompanyRepository companyRepository;
     private final CompanyInventoryPolicyRepository policyRepository;
+    private final MembershipService membershipService;
     private final AuditEventPublisher auditEventPublisher;
     private final TenantContextPort tenantContextPort;
 
     JpaCompanyManagementService(
             CompanyRepository companyRepository,
             CompanyInventoryPolicyRepository policyRepository,
+            MembershipService membershipService,
             AuditEventPublisher auditEventPublisher,
             TenantContextPort tenantContextPort
     ) {
         this.companyRepository = companyRepository;
         this.policyRepository = policyRepository;
+        this.membershipService = membershipService;
         this.auditEventPublisher = auditEventPublisher;
         this.tenantContextPort = tenantContextPort;
     }
@@ -55,6 +59,47 @@ class JpaCompanyManagementService implements CompanyManagementPort {
     @Transactional
     public CompanyView createCompany(CreateCompanyCommand command, UUID actorUserId, String ipAddress) {
         tenantContextPort.applyTransactionRlsScope("PLATFORM_ADMIN");
+        CompanyEntity saved = persistCompany(command);
+        saveDefaultInventoryPolicy(saved.getId());
+
+        auditEventPublisher.record(AuditEventRequest.success(
+                saved.getId(),
+                actorUserId,
+                "SUPER_ADMIN",
+                "PLATFORM_COMPANY_CREATED",
+                "Company",
+                saved.getId(),
+                null,
+                Map.of("companyCode", saved.getCompanyCode(), "companyName", saved.getCompanyName(), "status", saved.getStatus().name()),
+                ipAddress
+        ));
+        return toView(saved);
+    }
+
+    @Override
+    @Transactional
+    public CompanyView createCompanyForOwner(CreateCompanyCommand command, UUID ownerUserId, String ipAddress) {
+        CompanyEntity saved = persistCompany(command);
+        tenantContextPort.applyTransactionTenantContext(saved.getId());
+        tenantContextPort.applyTransactionUserContext(ownerUserId);
+        saveDefaultInventoryPolicy(saved.getId());
+        membershipService.provisionOwnerMembership(saved.getId(), ownerUserId, ipAddress);
+
+        auditEventPublisher.record(AuditEventRequest.success(
+                saved.getId(),
+                ownerUserId,
+                "INTERNAL_USER",
+                "COMPANY_CREATED",
+                "Company",
+                saved.getId(),
+                null,
+                Map.of("companyCode", saved.getCompanyCode(), "companyName", saved.getCompanyName(), "status", saved.getStatus().name()),
+                ipAddress
+        ));
+        return toView(saved);
+    }
+
+    private CompanyEntity persistCompany(CreateCompanyCommand command) {
         String code = command.companyCode().trim().toUpperCase(Locale.ROOT);
         if (companyRepository.existsByCompanyCodeIgnoreCase(code)) {
             throw new ConflictException("DUPLICATE_COMPANY_CODE", "Company code already exists: " + code);
@@ -76,27 +121,17 @@ class JpaCompanyManagementService implements CompanyManagementPort {
                         ? command.defaultLanguage().trim().toLowerCase(Locale.ROOT)
                         : "en"
         );
-        CompanyEntity saved = companyRepository.save(entity);
+        return companyRepository.save(entity);
+    }
+
+    private void saveDefaultInventoryPolicy(UUID companyId) {
         policyRepository.save(new CompanyInventoryPolicyEntity(
-                saved.getId(),
+                companyId,
                 30,
                 "Online reservations expire after the configured duration unless confirmed/fulfilled.",
                 ReservationPolicyType.FULL_QUANTITY_REQUIRED,
                 false
         ));
-
-        auditEventPublisher.record(AuditEventRequest.success(
-                saved.getId(),
-                actorUserId,
-                "SUPER_ADMIN",
-                "PLATFORM_COMPANY_CREATED",
-                "Company",
-                saved.getId(),
-                null,
-                Map.of("companyCode", saved.getCompanyCode(), "companyName", saved.getCompanyName(), "status", saved.getStatus().name()),
-                ipAddress
-        ));
-        return toView(saved);
     }
 
     @Override

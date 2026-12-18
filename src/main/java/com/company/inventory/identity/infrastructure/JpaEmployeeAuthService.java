@@ -153,6 +153,46 @@ class JpaEmployeeAuthService implements EmployeeAuthService {
 
     @Override
     @Transactional
+    public UserProfileView registerCompanyOwner(RegisterCompanyOwnerCommand command, String ipAddress) {
+        authRateLimitPort.checkAndIncrement(
+                "OWNER_REG_IP:" + ipAddress,
+                securityProperties.rateLimit().authRequestsPerMinutePerIp(),
+                60L
+        );
+
+        String normalizedEmail = normalizeEmail(command.email());
+        if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+            throw new ConflictException("EMAIL_ALREADY_REGISTERED", "An account with this email already exists");
+        }
+
+        String passwordHash = passwordSecurityPort.hashPassword(command.password());
+        UserEntity user = userRepository.save(new UserEntity(
+                command.fullName().trim(),
+                normalizedEmail,
+                trimToNull(command.phoneNumber()),
+                passwordHash,
+                AccountStatus.ACTIVE,
+                true,
+                true
+        ));
+
+        auditEventPublisher.record(AuditEventRequest.success(
+                null,
+                user.getId(),
+                PrincipalType.INTERNAL_USER.name(),
+                "COMPANY_OWNER_REGISTERED",
+                "User",
+                user.getId(),
+                null,
+                Map.of("email", user.getEmail(), "status", user.getAccountStatus().name(), "companyOwner", true),
+                ipAddress
+        ));
+
+        return toUserProfileView(user, PrincipalType.INTERNAL_USER.name());
+    }
+
+    @Override
+    @Transactional
     public AuthResult login(
             LoginCommand command,
             UUID requestedCompanyIdHeader,
@@ -782,6 +822,7 @@ class JpaEmployeeAuthService implements EmployeeAuthService {
     }
 
     private UserProfileView toUserProfileView(UserEntity user, String actorType) {
+        boolean isOwner = PrincipalType.INTERNAL_USER.name().equals(actorType) && user.isCompanyOwner();
         return new UserProfileView(
                 user.getId(),
                 user.getFullName(),
@@ -789,7 +830,8 @@ class JpaEmployeeAuthService implements EmployeeAuthService {
                 user.getPhoneNumber(),
                 actorType,
                 user.getAccountStatus().name(),
-                user.isEmailVerified()
+                user.isEmailVerified(),
+                isOwner
         );
     }
 

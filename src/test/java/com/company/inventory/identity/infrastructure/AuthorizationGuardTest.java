@@ -136,5 +136,46 @@ class AuthorizationGuardTest {
         assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isTrue();
         assertThat(guard.canAccessWarehouse(wh1)).isTrue();
     }
+
+    @Test
+    void restrictsCompanyCreationAuthorizationToRegisteredInternalCompanyOwners() {
+        AuthenticatedPrincipal registeredOwner = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "owner@acme.et", "Owner", "INTERNAL_USER",
+                UUID.randomUUID(), null, null, Set.of(), Set.of(), Set.of(), Set.of(), false, true
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(registeredOwner, null, List.of())
+        );
+        assertThat(guard.isRegisteredCompanyOwner()).isTrue();
+
+        AuthenticatedPrincipal invitedEmployee = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "staff@acme.et", "Staff", "INTERNAL_USER",
+                UUID.randomUUID(), null, null, Set.of(), Set.of(), Set.of(), Set.of(), false, false
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(invitedEmployee, null, List.of())
+        );
+        assertThat(guard.isRegisteredCompanyOwner()).isFalse();
+
+        AuthenticatedPrincipal superAdmin = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "root@platform.et", "Root", "SUPER_ADMIN",
+                UUID.randomUUID(), null, null, Set.of("SUPER_ADMINISTRATOR"),
+                Set.of("PLATFORM_COMPANY_CREATE"), Set.of(), Set.of(), false, true
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(superAdmin, null, List.of())
+        );
+        assertThat(guard.isRegisteredCompanyOwner()).isFalse();
+
+        AuthenticatedPrincipal customer = new AuthenticatedPrincipal(
+                UUID.randomUUID(), "cust@mail.et", "Cust", "CUSTOMER_PORTAL",
+                UUID.randomUUID(), null, null, Set.of("CUSTOMER"),
+                Set.of(), Set.of(), Set.of(), false, true
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(customer, null, List.of())
+        );
+        assertThat(guard.isRegisteredCompanyOwner()).isFalse();
+    }
 }
 

@@ -16,6 +16,8 @@ public interface EmployeeAuthService {
 
     UserProfileView registerInternalUser(RegisterInternalUserCommand command, String ipAddress);
 
+    UserProfileView registerCompanyOwner(RegisterCompanyOwnerCommand command, String ipAddress);
+
     AuthResult login(LoginCommand command, UUID requestedCompanyIdHeader, String ipAddress, String userAgent);
 
     AuthResult refresh(String rawRefreshToken, UUID requestedCompanyIdHeader, String ipAddress, String userAgent);
@@ -51,6 +53,14 @@ public interface EmployeeAuthService {
     void revokeMySession(AuthenticatedPrincipal principal, UUID sessionId, String ipAddress);
 
     record RegisterInternalUserCommand(
+            @NotBlank(message = "Full name is required") @Size(max = 150) String fullName,
+            @NotBlank(message = "Email is required") @Email(message = "Invalid email format") @Size(max = 255) String email,
+            @Size(max = 32) String phoneNumber,
+            @NotBlank(message = "Password is required") String password
+    ) {
+    }
+
+    record RegisterCompanyOwnerCommand(
             @NotBlank(message = "Full name is required") @Size(max = 150) String fullName,
             @NotBlank(message = "Email is required") @Email(message = "Invalid email format") @Size(max = 255) String email,
             @Size(max = 32) String phoneNumber,
@@ -119,7 +129,8 @@ public interface EmployeeAuthService {
             String phoneNumber,
             String actorType,
             String accountStatus,
-            boolean emailVerified
+            boolean emailVerified,
+            boolean companyOwner
     ) {
     }
 

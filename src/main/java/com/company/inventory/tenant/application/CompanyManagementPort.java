@@ -11,6 +11,8 @@ public interface CompanyManagementPort {
 
     CompanyView createCompany(CreateCompanyCommand command, UUID actorUserId, String ipAddress);
 
+    CompanyView createCompanyForOwner(CreateCompanyCommand command, UUID ownerUserId, String ipAddress);
+
     CompanyView updateCompany(UUID companyId, UpdateCompanyCommand command, UUID actorUserId, String ipAddress);
 
     CompanyView getCompany(UUID companyId);

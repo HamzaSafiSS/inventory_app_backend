@@ -39,6 +39,8 @@ public interface MembershipService {
             String ipAddress
     );
 
+    CompanyMembershipView provisionOwnerMembership(UUID companyId, UUID ownerUserId, String ipAddress);
+
     CompanyMembershipView activateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress);
 
     CompanyMembershipView deactivateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress);

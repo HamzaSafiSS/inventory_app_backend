@@ -59,6 +59,13 @@ public class AuthorizationGuard {
         return principal != null && PrincipalType.CUSTOMER_PORTAL.name().equals(principal.actorType());
     }
 
+    public boolean isRegisteredCompanyOwner() {
+        AuthenticatedPrincipal principal = currentPrincipal();
+        return principal != null
+                && PrincipalType.INTERNAL_USER.name().equals(principal.actorType())
+                && principal.companyOwner();
+    }
+
     public boolean canAccessWarehouse(UUID warehouseId) {
         AuthenticatedPrincipal principal = currentPrincipal();
         if (principal == null

@@ -5,6 +5,7 @@ import com.company.inventory.common.api.ApiResponse;
 import com.company.inventory.common.application.security.AuthenticatedPrincipal;
 import com.company.inventory.common.config.OpenApiConfig;
 import com.company.inventory.common.web.HttpRequestMetadata;
+import com.company.inventory.tenant.application.CompanyManagementPort;
 import com.company.inventory.tenant.application.CompanyTenantService;
 import com.company.inventory.tenant.application.CompanyTenantService.CompanyInventoryPolicyView;
 import com.company.inventory.tenant.application.CompanyTenantService.CompanySettingView;
@@ -12,11 +13,13 @@ import com.company.inventory.tenant.application.CompanyTenantService.UpdateCurre
 import com.company.inventory.tenant.application.CompanyTenantService.UpdateInventoryPolicyCommand;
 import com.company.inventory.tenant.application.CompanyTenantService.UpsertCompanySettingCommand;
 import com.company.inventory.tenant.application.CompanyView;
+import com.company.inventory.tenant.application.CreateCompanyCommand;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,9 +43,31 @@ import java.util.List;
 public class CompanySelfController {
 
     private final CompanyTenantService companyTenantService;
+    private final CompanyManagementPort companyManagementPort;
 
-    public CompanySelfController(CompanyTenantService companyTenantService) {
+    public CompanySelfController(
+            CompanyTenantService companyTenantService,
+            CompanyManagementPort companyManagementPort
+    ) {
         this.companyTenantService = companyTenantService;
+        this.companyManagementPort = companyManagementPort;
+    }
+
+    @PostMapping
+    @PreAuthorize("@authz.isRegisteredCompanyOwner()")
+    @Operation(summary = "Create a new company as an authenticated Company Owner")
+    public ResponseEntity<ApiResponse<CompanyView>> createCompany(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @Valid @RequestBody CreateCompanyCommand command,
+            HttpServletRequest request
+    ) {
+        CompanyView created = companyManagementPort.createCompanyForOwner(
+                command,
+                principal.principalId(),
+                HttpRequestMetadata.clientIp(request)
+        );
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Company created successfully", created));
     }
 
     @GetMapping("/current")

@@ -19,13 +19,45 @@ public record AuthenticatedPrincipal(
         Set<String> permissions,
         Set<UUID> allowedBranchIds,
         Set<UUID> allowedWarehouseIds,
-        boolean companyWideLocationAccess
+        boolean companyWideLocationAccess,
+        boolean companyOwner
 ) {
     public AuthenticatedPrincipal {
         roles = roles == null ? Set.of() : Set.copyOf(roles);
         permissions = permissions == null ? Set.of() : Set.copyOf(permissions);
         allowedBranchIds = allowedBranchIds == null ? Set.of() : Set.copyOf(allowedBranchIds);
         allowedWarehouseIds = allowedWarehouseIds == null ? Set.of() : Set.copyOf(allowedWarehouseIds);
+    }
+
+    public AuthenticatedPrincipal(
+            UUID principalId,
+            String email,
+            String fullName,
+            String actorType,
+            UUID sessionId,
+            UUID activeCompanyId,
+            UUID membershipId,
+            Set<String> roles,
+            Set<String> permissions,
+            Set<UUID> allowedBranchIds,
+            Set<UUID> allowedWarehouseIds,
+            boolean companyWideLocationAccess
+    ) {
+        this(
+                principalId,
+                email,
+                fullName,
+                actorType,
+                sessionId,
+                activeCompanyId,
+                membershipId,
+                roles,
+                permissions,
+                allowedBranchIds,
+                allowedWarehouseIds,
+                companyWideLocationAccess,
+                false
+        );
     }
 
     public boolean hasPermission(String permission) {

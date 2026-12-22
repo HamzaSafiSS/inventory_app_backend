@@ -6,6 +6,11 @@ import com.company.inventory.common.config.EmailProperties;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.mail.autoconfigure.MailHealthContributorAutoConfiguration;
+import org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration;
+import org.springframework.boot.mail.health.MailHealthIndicator;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -264,6 +269,34 @@ class BrevoEmailAdaptersTest {
         assertThatThrownBy(() -> adapter.sendEmail(command))
                 .isInstanceOf(EmailDeliveryException.class)
                 .satisfies(ex -> assertThat(((EmailDeliveryException) ex).isRetryable()).isTrue());
+    }
+
+    @Test
+    void mailHealthIndicatorIsDisabledInDefaultAndTestProfiles() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        MailSenderAutoConfiguration.class,
+                        MailHealthContributorAutoConfiguration.class
+                ))
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JavaMailSender.class);
+                    assertThat(context).doesNotHaveBean(MailHealthIndicator.class);
+                });
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        MailSenderAutoConfiguration.class,
+                        MailHealthContributorAutoConfiguration.class
+                ))
+                .withPropertyValues("spring.profiles.active=test")
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JavaMailSender.class);
+                    assertThat(context).doesNotHaveBean(MailHealthIndicator.class);
+                });
     }
 }
 

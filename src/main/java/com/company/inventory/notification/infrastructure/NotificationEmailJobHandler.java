@@ -3,6 +3,7 @@ package com.company.inventory.notification.infrastructure;
 import com.company.inventory.background.application.BackgroundJobContext;
 import com.company.inventory.background.application.BackgroundJobHandler;
 import com.company.inventory.background.application.PermanentBackgroundJobException;
+import com.company.inventory.common.application.EmailDeliveryException;
 import com.company.inventory.notification.application.EmailNotificationSender;
 import com.company.inventory.notification.application.NotificationOperations;
 import com.company.inventory.notification.domain.NotificationChannel;
@@ -69,13 +70,21 @@ class NotificationEmailJobHandler implements BackgroundJobHandler {
                     "Notification " + notificationId + " has no recipient email address");
         }
         notificationOperations.markProcessing(context.companyId(), notificationId);
-        String providerReference = emailNotificationSender.send(new EmailNotificationSender.EmailMessage(
-                context.companyId(),
-                notificationId,
-                notification.recipientAddress(),
-                notification.subject(),
-                notification.body()
-        ));
+        String providerReference;
+        try {
+            providerReference = emailNotificationSender.send(new EmailNotificationSender.EmailMessage(
+                    context.companyId(),
+                    notificationId,
+                    notification.recipientAddress(),
+                    notification.subject(),
+                    notification.body()
+            ));
+        } catch (EmailDeliveryException ex) {
+            if (!ex.isRetryable()) {
+                throw new PermanentBackgroundJobException(ex.getMessage(), ex);
+            }
+            throw ex;
+        }
         notificationOperations.markSent(context.companyId(), notificationId, providerReference);
         log.debug("Delivered email notification {} for attempt {}", notificationId, context.attemptNumber());
     }

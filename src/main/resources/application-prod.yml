@@ -30,4 +30,8 @@ app:
       - ${CORS_ALLOWED_ORIGIN}
   open-api:
     enabled: false
+  notifications:
+    email:
+      provider: ${NOTIFICATION_EMAIL_PROVIDER:brevo}
+      frontend-base-url: ${FRONTEND_BASE_URL:${CORS_ALLOWED_ORIGIN}}
 

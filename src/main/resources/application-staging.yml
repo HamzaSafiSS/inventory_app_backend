@@ -25,4 +25,8 @@ app:
       - ${CORS_ALLOWED_ORIGIN}
   open-api:
     enabled: ${OPENAPI_ENABLED:true}
+  notifications:
+    email:
+      provider: ${NOTIFICATION_EMAIL_PROVIDER:logging}
+      frontend-base-url: ${FRONTEND_BASE_URL:${CORS_ALLOWED_ORIGIN}}
 

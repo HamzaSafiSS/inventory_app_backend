@@ -30,6 +30,15 @@ app:
   notifications:
     email:
       provider: logging
+      from-address: no-reply@test.local
+      from-name: Enterprise Inventory Test
+      frontend-base-url: http://localhost:5173
+      brevo:
+        transport: api
+        api-base-url: https://api.brevo.com/v3
+        api-key: test-placeholder
+        connect-timeout-ms: 5000
+        read-timeout-ms: 10000
   security:
     jwt:
       secret: ${TEST_JWT_SECRET:test-only-jwt-signing-secret-with-more-than-sixty-four-bytes-of-entropy!}

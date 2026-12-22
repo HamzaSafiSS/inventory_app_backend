@@ -20,6 +20,22 @@ spring:
     clean-disabled: true
   jackson:
     default-property-inclusion: non_null
+  mail:
+    host: ${BREVO_SMTP_HOST:smtp-relay.brevo.com}
+    port: ${BREVO_SMTP_PORT:587}
+    username: ${BREVO_SMTP_USERNAME:REPLACE_WITH_BREVO_SMTP_USERNAME}
+    password: ${BREVO_SMTP_PASSWORD:REPLACE_WITH_BREVO_SMTP_PASSWORD}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: ${BREVO_CONNECT_TIMEOUT_MS:5000}
+          timeout: ${BREVO_READ_TIMEOUT_MS:10000}
+          writetimeout: ${BREVO_READ_TIMEOUT_MS:10000}
 
 server:
   port: ${SERVER_PORT:8080}
@@ -133,3 +149,13 @@ app:
   notifications:
     email:
       provider: ${NOTIFICATION_EMAIL_PROVIDER:logging}
+      from-address: ${EMAIL_FROM_ADDRESS:REPLACE_WITH_VERIFIED_SENDER_EMAIL}
+      from-name: ${EMAIL_FROM_NAME:Enterprise Inventory}
+      reply-to: ${EMAIL_REPLY_TO:}
+      frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:5173}
+      brevo:
+        transport: ${BREVO_TRANSPORT:api}
+        api-base-url: ${BREVO_API_BASE_URL:https://api.brevo.com/v3}
+        api-key: ${BREVO_API_KEY:REPLACE_WITH_BREVO_API_KEY}
+        connect-timeout-ms: ${BREVO_CONNECT_TIMEOUT_MS:5000}
+        read-timeout-ms: ${BREVO_READ_TIMEOUT_MS:10000}

@@ -250,6 +250,127 @@ class OwnerSignupAndCompanyCreationIT {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void companyOwnerCanCreateAndAssignCompanyAdministratorToExistingCompany() throws Exception {
+        String suffix = shortRand();
+        String ownerEmail = "owner-adm-" + suffix + "@business.et";
+
+        mockMvc.perform(post(ApiPaths.AUTH_BASE + "/register-owner")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "fullName", "Multi Co Owner",
+                                "email", ownerEmail,
+                                "password", STRONG_PASS
+                        ))))
+                .andExpect(status().isCreated());
+
+        MvcResult ownerLogin = mockMvc.perform(post(ApiPaths.AUTH_BASE + "/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("email", ownerEmail, "password", STRONG_PASS))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String ownerToken = readJson(ownerLogin).get("data").get("accessToken").asString();
+
+        // Create two existing companies as the Company Owner
+        MvcResult comp1Res = mockMvc.perform(post(ApiPaths.COMPANIES_BASE)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "companyCode", "CO1-" + suffix,
+                                "companyName", "Existing Company One"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID company1Id = UUID.fromString(readJson(comp1Res).get("data").get("id").asString());
+
+        MvcResult comp2Res = mockMvc.perform(post(ApiPaths.COMPANIES_BASE)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "companyCode", "CO2-" + suffix,
+                                "companyName", "Existing Company Two"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID company2Id = UUID.fromString(readJson(comp2Res).get("data").get("id").asString());
+
+        // Owner creates and assigns a Company Administrator to Existing Company Two (even without switching active company)
+        String adminEmail = "comp2-admin-" + suffix + "@business.et";
+        mockMvc.perform(post(ApiPaths.COMPANIES_BASE + "/" + company2Id + "/administrators")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "fullName", "Hana Company Admin",
+                                "email", adminEmail,
+                                "phoneNumber", "+251911223355",
+                                "initialPassword", STRONG_PASS,
+                                "sendActivationToken", false
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.companyId").value(company2Id.toString()))
+                .andExpect(jsonPath("$.data.email").value(adminEmail))
+                .andExpect(jsonPath("$.data.accountStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.membershipStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.roles", hasItem("COMPANY_ADMINISTRATOR")));
+
+        // Verify the assigned Company Administrator appears in the company's administrators list
+        mockMvc.perform(get(ApiPaths.COMPANIES_BASE + "/" + company2Id + "/administrators")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].email", hasItem(adminEmail)));
+
+        // Verify the newly created Company Administrator can log into Existing Company Two with COMPANY_ADMINISTRATOR role
+        MvcResult adminLoginRes = mockMvc.perform(post(ApiPaths.AUTH_BASE + "/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("email", adminEmail, "password", STRONG_PASS))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user.companyOwner").value(false))
+                .andExpect(jsonPath("$.data.activeCompany.companyId").value(company2Id.toString()))
+                .andExpect(jsonPath("$.data.activeCompany.roles", hasItem("COMPANY_ADMINISTRATOR")))
+                .andReturn();
+
+        String adminToken = readJson(adminLoginRes).get("data").get("accessToken").asString();
+
+        // The Company Administrator cannot create another Company Administrator via the owner-only endpoint
+        mockMvc.perform(post(ApiPaths.COMPANIES_BASE + "/" + company2Id + "/administrators")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "fullName", "Denied Admin",
+                                "email", "denied-" + suffix + "@business.et",
+                                "initialPassword", STRONG_PASS,
+                                "sendActivationToken", false
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // Another Company Owner cannot create a Company Administrator in a company they do not own
+        String otherOwnerEmail = "other-owner-" + suffix + "@business.et";
+        mockMvc.perform(post(ApiPaths.AUTH_BASE + "/register-owner")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "fullName", "Other Owner",
+                                "email", otherOwnerEmail,
+                                "password", STRONG_PASS
+                        ))))
+                .andExpect(status().isCreated());
+        String otherOwnerToken = readJson(mockMvc.perform(post(ApiPaths.AUTH_BASE + "/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("email", otherOwnerEmail, "password", STRONG_PASS))))
+                .andExpect(status().isOk())
+                .andReturn()).get("data").get("accessToken").asString();
+
+        mockMvc.perform(post(ApiPaths.COMPANIES_BASE + "/" + company1Id + "/administrators")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherOwnerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "fullName", "Intruder Admin",
+                                "email", "intruder-" + suffix + "@business.et",
+                                "initialPassword", STRONG_PASS,
+                                "sendActivationToken", false
+                        ))))
+                .andExpect(status().isForbidden());
+    }
+
     private String json(Object value) throws Exception {
         return objectMapper.writeValueAsString(value);
     }

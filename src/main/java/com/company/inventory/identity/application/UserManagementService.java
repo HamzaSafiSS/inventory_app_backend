@@ -25,6 +25,15 @@ public interface UserManagementService {
             String ipAddress
     );
 
+    CompanyUserView createCompanyAdministrator(
+            AuthenticatedPrincipal principal,
+            UUID companyId,
+            CreateCompanyAdministratorCommand command,
+            String ipAddress
+    );
+
+    List<CompanyUserView> listCompanyAdministrators(AuthenticatedPrincipal principal, UUID companyId);
+
     CompanyUserView getCompanyUser(AuthenticatedPrincipal principal, UUID userId);
 
     CompanyUserView updateCompanyUser(
@@ -42,6 +51,15 @@ public interface UserManagementService {
             boolean sendActivationToken,
             @NotEmpty(message = "At least one roleId is required") Set<UUID> roleIds,
             @Valid List<LocationAssignmentSpec> locationAssignments
+    ) {
+    }
+
+    record CreateCompanyAdministratorCommand(
+            @NotBlank(message = "Full name is required") @Size(max = 150) String fullName,
+            @NotBlank(message = "Email is required") @Email(message = "Invalid email format") @Size(max = 255) String email,
+            @Size(max = 32) String phoneNumber,
+            String initialPassword,
+            boolean sendActivationToken
     ) {
     }
 

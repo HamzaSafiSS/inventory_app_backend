@@ -5,6 +5,7 @@ import com.company.inventory.audit.application.AuditEventRequest;
 import com.company.inventory.common.api.PagedResponse;
 import com.company.inventory.common.application.security.AuthenticatedPrincipal;
 import com.company.inventory.common.exception.BadRequestException;
+import com.company.inventory.common.exception.BusinessRuleException;
 import com.company.inventory.common.exception.ConflictException;
 import com.company.inventory.common.exception.ForbiddenException;
 import com.company.inventory.common.exception.ResourceNotFoundException;
@@ -13,23 +14,30 @@ import com.company.inventory.identity.application.AuthNotificationPort;
 import com.company.inventory.identity.application.PasswordSecurityPort;
 import com.company.inventory.identity.application.UserManagementService;
 import com.company.inventory.identity.domain.AccountStatus;
+import com.company.inventory.identity.domain.PlatformAssignmentStatus;
 import com.company.inventory.identity.domain.PrincipalType;
 import com.company.inventory.identity.domain.UserEntity;
 import com.company.inventory.organization.application.LocationAssignmentSpec;
 import com.company.inventory.organization.application.LocationScopePort;
+import com.company.inventory.tenant.application.CompanyManagementPort;
 import com.company.inventory.tenant.application.CompanyMembershipView;
 import com.company.inventory.tenant.application.MembershipService;
+import com.company.inventory.tenant.application.ResolvedMembershipAuthorization;
+import com.company.inventory.tenant.application.SystemRoleCodes;
 import com.company.inventory.tenant.application.TenantContextPort;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -37,7 +45,9 @@ import java.util.stream.Collectors;
 class JpaUserManagementService implements UserManagementService {
 
     private final UserRepository userRepository;
+    private final PlatformRoleAssignmentRepository platformRoleAssignmentRepository;
     private final MembershipService membershipService;
+    private final CompanyManagementPort companyManagementPort;
     private final LocationScopePort locationScopePort;
     private final PasswordSecurityPort passwordSecurityPort;
     private final AccountActivationPort accountActivationPort;
@@ -47,7 +57,9 @@ class JpaUserManagementService implements UserManagementService {
 
     JpaUserManagementService(
             UserRepository userRepository,
+            PlatformRoleAssignmentRepository platformRoleAssignmentRepository,
             MembershipService membershipService,
+            CompanyManagementPort companyManagementPort,
             LocationScopePort locationScopePort,
             PasswordSecurityPort passwordSecurityPort,
             AccountActivationPort accountActivationPort,
@@ -56,7 +68,9 @@ class JpaUserManagementService implements UserManagementService {
             AuditEventPublisher auditEventPublisher
     ) {
         this.userRepository = userRepository;
+        this.platformRoleAssignmentRepository = platformRoleAssignmentRepository;
         this.membershipService = membershipService;
+        this.companyManagementPort = companyManagementPort;
         this.locationScopePort = locationScopePort;
         this.passwordSecurityPort = passwordSecurityPort;
         this.accountActivationPort = accountActivationPort;
@@ -107,38 +121,14 @@ class JpaUserManagementService implements UserManagementService {
                 : List.of();
         locationScopePort.validateLocationsBelongToCompany(companyId, locationSpecs);
 
-        String email = command.email().trim().toLowerCase(Locale.ROOT);
-        UserEntity user = userRepository.findByEmailIgnoreCase(email).orElse(null);
-
-        if (user != null) {
-            if (membershipService.findUserMembershipInCompany(user.getId(), companyId).isPresent()) {
-                throw new ConflictException("USER_ALREADY_IN_COMPANY", "User already has a membership in this company");
-            }
-        } else {
-            boolean sendActivation = command.sendActivationToken()
-                    || command.initialPassword() == null
-                    || command.initialPassword().isBlank();
-            String passwordHash = (command.initialPassword() != null && !command.initialPassword().isBlank())
-                    ? passwordSecurityPort.hashPassword(command.initialPassword())
-                    : null;
-            AccountStatus status = sendActivation ? AccountStatus.PENDING_ACTIVATION : AccountStatus.ACTIVE;
-
-            user = userRepository.save(new UserEntity(
-                    command.fullName().trim(),
-                    email,
-                    trimToNull(command.phoneNumber()),
-                    passwordHash,
-                    status,
-                    !sendActivation
-            ));
-
-            if (sendActivation) {
-                String token = accountActivationPort.createActivationToken(PrincipalType.INTERNAL_USER.name(), user.getId());
-                authNotificationPort.sendAccountActivationToken(
-                        PrincipalType.INTERNAL_USER.name(), user.getId(), user.getEmail(), token
-                );
-            }
-        }
+        UserEntity user = resolveOrCreateCompanyUser(
+                command.fullName(),
+                command.email(),
+                command.phoneNumber(),
+                command.initialPassword(),
+                command.sendActivationToken(),
+                companyId
+        );
 
         CompanyMembershipView membership = membershipService.provisionMembership(
                 companyId,
@@ -171,6 +161,95 @@ class JpaUserManagementService implements UserManagementService {
         ));
 
         return toCompanyUserView(user, membership);
+    }
+
+    @Override
+    @Transactional
+    public CompanyUserView createCompanyAdministrator(
+            AuthenticatedPrincipal principal,
+            UUID companyId,
+            CreateCompanyAdministratorCommand command,
+            String ipAddress
+    ) {
+        ResolvedMembershipAuthorization ownerMembership = requireCompanyOwnerInCompany(principal, companyId, ipAddress);
+        tenantContextPort.applyTransactionTenantContext(companyId);
+
+        Set<UUID> adminRoleIds = membershipService.resolveCompanyRoleIdsByCodes(
+                companyId,
+                Set.of(SystemRoleCodes.COMPANY_ADMINISTRATOR)
+        );
+
+        UserEntity user = resolveOrCreateCompanyUser(
+                command.fullName(),
+                command.email(),
+                command.phoneNumber(),
+                command.initialPassword(),
+                command.sendActivationToken(),
+                companyId
+        );
+
+        CompanyMembershipView membership = membershipService.provisionMembership(
+                companyId,
+                user.getId(),
+                adminRoleIds,
+                principal.principalId(),
+                false,
+                ownerMembership.roleCodes(),
+                ownerMembership.permissionCodes(),
+                ipAddress
+        );
+
+        auditEventPublisher.record(AuditEventRequest.success(
+                companyId,
+                principal.principalId(),
+                principal.actorType(),
+                "COMPANY_ADMINISTRATOR_CREATED",
+                "User",
+                user.getId(),
+                null,
+                Map.of(
+                        "email", user.getEmail(),
+                        "roles", membership.roles(),
+                        "targetCompanyId", companyId
+                ),
+                ipAddress
+        ));
+
+        return toCompanyUserView(user, membership);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CompanyUserView> listCompanyAdministrators(AuthenticatedPrincipal principal, UUID companyId) {
+        requireCompanyOwnerInCompany(principal, companyId, null);
+        tenantContextPort.applyTransactionTenantContext(companyId);
+
+        List<CompanyMembershipView> adminMemberships = new ArrayList<>();
+        int pageNumber = 0;
+        PagedResponse<CompanyMembershipView> page;
+        do {
+            page = membershipService.listCompanyMemberships(
+                    companyId,
+                    PageRequest.of(pageNumber, 100, Sort.by(Sort.Direction.ASC, "createdAt"))
+            );
+            for (CompanyMembershipView item : page.items()) {
+                if (item.roles().contains(SystemRoleCodes.COMPANY_ADMINISTRATOR)) {
+                    adminMemberships.add(item);
+                }
+            }
+            pageNumber++;
+        } while (pageNumber < page.totalPages());
+
+        if (adminMemberships.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> userIds = adminMemberships.stream().map(CompanyMembershipView::userId).toList();
+        Map<UUID, UserEntity> usersById = userRepository.findAllByIdIn(userIds).stream()
+                .collect(Collectors.toMap(UserEntity::getId, u -> u));
+
+        return adminMemberships.stream()
+                .map(m -> toCompanyUserView(usersById.get(m.userId()), m))
+                .toList();
     }
 
     @Override
@@ -254,6 +333,108 @@ class JpaUserManagementService implements UserManagementService {
                 membership.roles(),
                 user != null ? user.getLastLoginAt() : null
         );
+    }
+
+    private ResolvedMembershipAuthorization requireCompanyOwnerInCompany(
+            AuthenticatedPrincipal principal,
+            UUID companyId,
+            String ipAddress
+    ) {
+        if (principal == null
+                || !PrincipalType.INTERNAL_USER.name().equals(principal.actorType())
+                || !principal.companyOwner()) {
+            throw new ForbiddenException(
+                    "COMPANY_OWNER_REQUIRED",
+                    "Only a registered Company Owner may manage Company Administrators"
+            );
+        }
+        if (companyId == null) {
+            throw new BadRequestException("COMPANY_ID_REQUIRED", "Target companyId is required");
+        }
+        companyManagementPort.requireActiveCompany(companyId);
+
+        ResolvedMembershipAuthorization ownerMembership =
+                membershipService.requireActiveMembership(principal.principalId(), companyId);
+        if (!ownerMembership.roleCodes().contains(SystemRoleCodes.COMPANY_OWNER)) {
+            if (ipAddress != null) {
+                auditEventPublisher.recordImmediate(AuditEventRequest.denied(
+                        companyId,
+                        principal.principalId(),
+                        principal.actorType(),
+                        "PRIVILEGE_ESCALATION_ATTEMPT",
+                        "CompanyAdministrator",
+                        null,
+                        ipAddress,
+                        "Non-owner attempted to manage Company Administrators for company " + companyId
+                ));
+            }
+            throw new ForbiddenException(
+                    "COMPANY_OWNER_REQUIRED",
+                    "Only an active Company Owner of this company may manage Company Administrators"
+            );
+        }
+        return ownerMembership;
+    }
+
+    private UserEntity resolveOrCreateCompanyUser(
+            String fullName,
+            String rawEmail,
+            String phoneNumber,
+            String initialPassword,
+            boolean sendActivationToken,
+            UUID companyId
+    ) {
+        String email = rawEmail.trim().toLowerCase(Locale.ROOT);
+        UserEntity user = userRepository.findByEmailIgnoreCase(email).orElse(null);
+
+        if (user != null) {
+            if (platformRoleAssignmentRepository.existsByUserIdAndStatus(
+                    user.getId(), PlatformAssignmentStatus.ACTIVE)) {
+                throw new BusinessRuleException(
+                        "PLATFORM_USER_CANNOT_HOLD_COMPANY_ROLE",
+                        "Platform administrators cannot be assigned to a company"
+                );
+            }
+            if (user.getAccountStatus() == AccountStatus.DISABLED
+                    || user.getAccountStatus() == AccountStatus.SUSPENDED) {
+                throw new BusinessRuleException(
+                        "ACCOUNT_NOT_ACTIVE",
+                        "Target user account is disabled or suspended"
+                );
+            }
+            if (membershipService.findUserMembershipInCompany(user.getId(), companyId).isPresent()) {
+                throw new ConflictException(
+                        "USER_ALREADY_IN_COMPANY",
+                        "User already has a membership in this company"
+                );
+            }
+            return user;
+        }
+
+        boolean sendActivation = sendActivationToken
+                || initialPassword == null
+                || initialPassword.isBlank();
+        String passwordHash = (initialPassword != null && !initialPassword.isBlank())
+                ? passwordSecurityPort.hashPassword(initialPassword)
+                : null;
+        AccountStatus status = sendActivation ? AccountStatus.PENDING_ACTIVATION : AccountStatus.ACTIVE;
+
+        user = userRepository.save(new UserEntity(
+                fullName.trim(),
+                email,
+                trimToNull(phoneNumber),
+                passwordHash,
+                status,
+                !sendActivation
+        ));
+
+        if (sendActivation) {
+            String token = accountActivationPort.createActivationToken(PrincipalType.INTERNAL_USER.name(), user.getId());
+            authNotificationPort.sendAccountActivationToken(
+                    PrincipalType.INTERNAL_USER.name(), user.getId(), user.getEmail(), token
+            );
+        }
+        return user;
     }
 
     private UUID requireActiveCompanyId(AuthenticatedPrincipal principal) {

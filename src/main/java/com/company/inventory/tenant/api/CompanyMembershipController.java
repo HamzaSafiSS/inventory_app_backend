@@ -79,7 +79,7 @@ public class CompanyMembershipController {
         );
         return ResponseEntity.ok(ApiResponse.ok(
                 "Company memberships retrieved successfully",
-                membershipService.listCompanyMemberships(companyId, pageable)
+                membershipService.listVisibleCompanyMemberships(companyId, principal.roles(), pageable)
         ));
     }
 
@@ -96,6 +96,7 @@ public class CompanyMembershipController {
                 companyId,
                 membershipId,
                 principal.principalId(),
+                principal.roles(),
                 HttpRequestMetadata.clientIp(request)
         );
         return ResponseEntity.ok(ApiResponse.ok("Membership activated successfully", updated));
@@ -114,6 +115,7 @@ public class CompanyMembershipController {
                 companyId,
                 membershipId,
                 principal.principalId(),
+                principal.roles(),
                 HttpRequestMetadata.clientIp(request)
         );
         return ResponseEntity.ok(ApiResponse.ok("Membership deactivated successfully", updated));

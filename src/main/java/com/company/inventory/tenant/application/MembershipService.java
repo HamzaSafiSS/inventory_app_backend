@@ -28,6 +28,12 @@ public interface MembershipService {
 
     PagedResponse<CompanyMembershipView> listCompanyMemberships(UUID companyId, Pageable pageable);
 
+    PagedResponse<CompanyMembershipView> listVisibleCompanyMemberships(
+            UUID companyId,
+            Set<String> actorRoles,
+            Pageable pageable
+    );
+
     CompanyMembershipView provisionMembership(
             UUID companyId,
             UUID targetUserId,
@@ -41,9 +47,21 @@ public interface MembershipService {
 
     CompanyMembershipView provisionOwnerMembership(UUID companyId, UUID ownerUserId, String ipAddress);
 
-    CompanyMembershipView activateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress);
+    CompanyMembershipView activateMembership(
+            UUID companyId,
+            UUID membershipId,
+            UUID actorUserId,
+            Set<String> actorRoles,
+            String ipAddress
+    );
 
-    CompanyMembershipView deactivateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress);
+    CompanyMembershipView deactivateMembership(
+            UUID companyId,
+            UUID membershipId,
+            UUID actorUserId,
+            Set<String> actorRoles,
+            String ipAddress
+    );
 
     CompanyMembershipView replaceMembershipRoles(
             UUID companyId,

@@ -85,7 +85,8 @@ class JpaUserManagementService implements UserManagementService {
         UUID companyId = requireActiveCompanyId(principal);
         tenantContextPort.applyTransactionTenantContext(companyId);
 
-        PagedResponse<CompanyMembershipView> memberships = membershipService.listCompanyMemberships(companyId, pageable);
+        PagedResponse<CompanyMembershipView> memberships =
+                membershipService.listVisibleCompanyMemberships(companyId, principal.roles(), pageable);
         List<UUID> userIds = memberships.items().stream().map(CompanyMembershipView::userId).toList();
         Map<UUID, UserEntity> usersById = userIds.isEmpty()
                 ? Map.of()
@@ -258,9 +259,15 @@ class JpaUserManagementService implements UserManagementService {
         UUID companyId = requireActiveCompanyId(principal);
         tenantContextPort.applyTransactionTenantContext(companyId);
 
-        // Enforce tenant boundary: user must belong to the active company
+        // Enforce tenant boundary and role-hierarchy visibility
         CompanyMembershipView membership = membershipService.findUserMembershipInCompany(userId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("CompanyUser", userId));
+        if (!SystemRoleCodes.canManageOrViewTargetRoles(principal.roles(), membership.roles())) {
+            throw new ForbiddenException(
+                    "USER_VISIBILITY_DENIED",
+                    "You can only view users below your role in the company hierarchy"
+            );
+        }
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("CompanyUser", userId));
         return toCompanyUserView(user, membership);
@@ -279,6 +286,22 @@ class JpaUserManagementService implements UserManagementService {
 
         CompanyMembershipView membership = membershipService.findUserMembershipInCompany(userId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("CompanyUser", userId));
+        if (!SystemRoleCodes.canManageOrViewTargetRoles(principal.roles(), membership.roles())) {
+            auditEventPublisher.recordImmediate(AuditEventRequest.denied(
+                    companyId,
+                    principal.principalId(),
+                    principal.actorType(),
+                    "PRIVILEGE_ESCALATION_ATTEMPT",
+                    "User",
+                    userId,
+                    ipAddress,
+                    "Actor attempted to modify user not below their role in the hierarchy"
+            ));
+            throw new ForbiddenException(
+                    "PRIVILEGE_ESCALATION_DENIED",
+                    "You can only manage users below your role in the company hierarchy"
+            );
+        }
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("CompanyUser", userId));
 
@@ -291,11 +314,11 @@ class JpaUserManagementService implements UserManagementService {
             String normalizedStatus = command.membershipStatus().trim().toUpperCase(Locale.ROOT);
             if ("ACTIVE".equals(normalizedStatus)) {
                 membership = membershipService.activateMembership(
-                        companyId, membership.membershipId(), principal.principalId(), ipAddress
+                        companyId, membership.membershipId(), principal.principalId(), principal.roles(), ipAddress
                 );
             } else if ("INACTIVE".equals(normalizedStatus)) {
                 membership = membershipService.deactivateMembership(
-                        companyId, membership.membershipId(), principal.principalId(), ipAddress
+                        companyId, membership.membershipId(), principal.principalId(), principal.roles(), ipAddress
                 );
             } else {
                 throw new BadRequestException(

@@ -237,6 +237,29 @@ class JpaMembershipService implements MembershipService {
     public PagedResponse<CompanyMembershipView> listCompanyMemberships(UUID companyId, Pageable pageable) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         Page<MembershipEntity> page = membershipRepository.findAllByCompanyId(companyId, pageable);
+        return toMembershipPage(page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PagedResponse<CompanyMembershipView> listVisibleCompanyMemberships(
+            UUID companyId,
+            Set<String> actorRoles,
+            Pageable pageable
+    ) {
+        tenantContextPort.applyTransactionTenantContext(companyId);
+        Set<String> excludedRoleCodes = SystemRoleCodes.excludedTargetRoleCodesForListing(actorRoles);
+        boolean excludeCustomRoles = SystemRoleCodes.shouldExcludeCustomRolesForListing(actorRoles);
+        Page<MembershipEntity> page = membershipRepository.findAllByCompanyIdExcludingRoles(
+                companyId,
+                excludedRoleCodes,
+                excludeCustomRoles,
+                pageable
+        );
+        return toMembershipPage(page);
+    }
+
+    private PagedResponse<CompanyMembershipView> toMembershipPage(Page<MembershipEntity> page) {
         List<UUID> membershipIds = page.getContent().stream().map(MembershipEntity::getId).toList();
         Map<UUID, Set<String>> rolesByMembership = loadRoleCodesForMemberships(membershipIds);
 
@@ -347,10 +370,19 @@ class JpaMembershipService implements MembershipService {
 
     @Override
     @Transactional
-    public CompanyMembershipView activateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress) {
+    public CompanyMembershipView activateMembership(
+            UUID companyId,
+            UUID membershipId,
+            UUID actorUserId,
+            Set<String> actorRoles,
+            String ipAddress
+    ) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         MembershipEntity membership = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Membership", membershipId));
+
+        Set<String> targetRoles = loadRoleCodes(companyId, membership.getId());
+        requireHierarchyAuthorityForTarget(companyId, membershipId, actorUserId, actorRoles, targetRoles, ipAddress);
 
         String previousStatus = membership.getStatus().name();
         membership.activate(Instant.now());
@@ -368,12 +400,18 @@ class JpaMembershipService implements MembershipService {
                 ipAddress
         ));
 
-        return toCompanyMembershipView(saved, loadRoleCodes(companyId, saved.getId()));
+        return toCompanyMembershipView(saved, targetRoles);
     }
 
     @Override
     @Transactional
-    public CompanyMembershipView deactivateMembership(UUID companyId, UUID membershipId, UUID actorUserId, String ipAddress) {
+    public CompanyMembershipView deactivateMembership(
+            UUID companyId,
+            UUID membershipId,
+            UUID actorUserId,
+            Set<String> actorRoles,
+            String ipAddress
+    ) {
         tenantContextPort.applyTransactionTenantContext(companyId);
         MembershipEntity membership = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Membership", membershipId));
@@ -381,6 +419,9 @@ class JpaMembershipService implements MembershipService {
         if (membership.getUserId().equals(actorUserId)) {
             throw new BusinessRuleException("SELF_DEACTIVATION_FORBIDDEN", "You cannot deactivate your own active membership");
         }
+
+        Set<String> targetRoles = loadRoleCodes(companyId, membership.getId());
+        requireHierarchyAuthorityForTarget(companyId, membershipId, actorUserId, actorRoles, targetRoles, ipAddress);
 
         String previousStatus = membership.getStatus().name();
         membership.deactivate(Instant.now());
@@ -398,7 +439,7 @@ class JpaMembershipService implements MembershipService {
                 ipAddress
         ));
 
-        return toCompanyMembershipView(saved, loadRoleCodes(companyId, saved.getId()));
+        return toCompanyMembershipView(saved, targetRoles);
     }
 
     @Override
@@ -416,7 +457,7 @@ class JpaMembershipService implements MembershipService {
         MembershipEntity membership = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Membership", membershipId));
 
-        boolean actorIsOwner = actorRoles != null && actorRoles.contains(SystemRoleCodes.COMPANY_OWNER);
+        boolean actorIsOwner = SystemRoleCodes.isCompanyOwner(actorRoles);
         if (membership.getUserId().equals(actorUserId) && !actorIsOwner) {
             auditEventPublisher.recordImmediate(AuditEventRequest.denied(
                     companyId, actorUserId, "INTERNAL_USER",
@@ -427,6 +468,8 @@ class JpaMembershipService implements MembershipService {
         }
 
         Set<String> previousRoles = loadRoleCodes(companyId, membership.getId());
+        requireHierarchyAuthorityForTarget(companyId, membershipId, actorUserId, actorRoles, previousRoles, ipAddress);
+
         List<RoleEntity> validatedRoles = validateAndLoadAssignableRoles(
                 companyId, roleIds, false, actorRoles, actorPermissions, actorUserId, ipAddress
         );
@@ -562,6 +605,28 @@ class JpaMembershipService implements MembershipService {
             }
         }
         return roles;
+    }
+
+    private void requireHierarchyAuthorityForTarget(
+            UUID companyId,
+            UUID membershipId,
+            UUID actorUserId,
+            Set<String> actorRoles,
+            Set<String> targetRoles,
+            String ipAddress
+    ) {
+        if (SystemRoleCodes.canManageOrViewTargetRoles(actorRoles, targetRoles)) {
+            return;
+        }
+        auditEventPublisher.recordImmediate(AuditEventRequest.denied(
+                companyId, actorUserId, "INTERNAL_USER",
+                "PRIVILEGE_ESCALATION_ATTEMPT", "Membership", membershipId, ipAddress,
+                "Actor attempted to manage membership not below their role in the hierarchy"
+        ));
+        throw new ForbiddenException(
+                "PRIVILEGE_ESCALATION_DENIED",
+                "You can only manage memberships below your role in the company hierarchy"
+        );
     }
 
     private void auditDeniedEscalation(UUID companyId, UUID actorUserId, String ipAddress, String reason) {

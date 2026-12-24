@@ -723,6 +723,118 @@ class Phase6SecurityAndAuthIT {
     }
 
     @Test
+    void companyAdministratorOnlySeesAndManagesUsersBelowTheirRoleInHierarchy() throws Exception {
+        String suffix = shortRand();
+        MvcResult compRes = mockMvc.perform(post(ApiPaths.PLATFORM_BASE + "/companies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginInternal(superAdminEmail, STRONG_PASS, null).accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "companyCode", "VIS-" + suffix,
+                                "companyName", "Visibility Test Co"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID visCompanyId = UUID.fromString(readJson(compRes).get("data").get("id").asString());
+
+        String ownerEmail = "vis-owner-" + suffix + "@acme.et";
+        String admin1Email = "vis-admin1-" + suffix + "@acme.et";
+        String admin2Email = "vis-admin2-" + suffix + "@acme.et";
+        String mgrEmail = "vis-mgr-" + suffix + "@acme.et";
+        String staffEmail = "vis-staff-" + suffix + "@acme.et";
+        String cashierEmail = "vis-cashier-" + suffix + "@acme.et";
+        String deliveryEmail = "vis-delivery-" + suffix + "@acme.et";
+
+        UUID ownerUserId = provisionUserWithMembership(visCompanyId, "Owner User", ownerEmail, STRONG_PASS, roleOwnerId);
+        provisionUserWithMembership(visCompanyId, "Admin One", admin1Email, STRONG_PASS, roleAdminId);
+        UUID admin2UserId = provisionUserWithMembership(visCompanyId, "Admin Two", admin2Email, STRONG_PASS, roleAdminId);
+        provisionUserWithMembership(visCompanyId, "Branch Manager", mgrEmail, STRONG_PASS, roleBranchManagerId);
+        UUID staffUserId = provisionUserWithMembership(visCompanyId, "Warehouse Staff", staffEmail, STRONG_PASS, roleWarehouseStaffId);
+        provisionUserWithMembership(visCompanyId, "Sales Cashier", cashierEmail, STRONG_PASS, roleSalesCashierId);
+        provisionUserWithMembership(visCompanyId, "Delivery Person", deliveryEmail, STRONG_PASS, roleDeliveryId);
+
+        AuthCookiesAndToken ownerLogin = loginInternal(ownerEmail, STRONG_PASS, null);
+        AuthCookiesAndToken admin1Login = loginInternal(admin1Email, STRONG_PASS, null);
+
+        // Create a custom role and assign a user to verify custom roles below COMPANY_ADMINISTRATOR remain visible
+        MvcResult customRoleRes = mockMvc.perform(post(ApiPaths.ROLES_BASE)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "roleCode", "INVENTORY_AUDITOR",
+                                "roleName", "Inventory Auditor",
+                                "permissionCodes", List.of("INVENTORY_VIEW")
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID customRoleId = UUID.fromString(readJson(customRoleRes).get("data").get("id").asString());
+        String customEmail = "vis-custom-" + suffix + "@acme.et";
+        provisionUserWithMembership(visCompanyId, "Custom Role User", customEmail, STRONG_PASS, customRoleId);
+
+        // Company Owner sees ALL 8 users (including owner, admins, managers, staff, custom)
+        mockMvc.perform(get(ApiPaths.USERS_BASE + "?size=20")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerLogin.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(8))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(ownerEmail)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(admin1Email)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(admin2Email)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(mgrEmail)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(customEmail)));
+
+        // Company Administrator sees ONLY the 5 users strictly below COMPANY_ADMINISTRATOR (no Owner, no Admins)
+        mockMvc.perform(get(ApiPaths.USERS_BASE + "?size=20")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(5))
+                .andExpect(jsonPath("$.data.items", hasSize(5)))
+                .andExpect(jsonPath("$.data.items[*].email", not(hasItem(ownerEmail))))
+                .andExpect(jsonPath("$.data.items[*].email", not(hasItem(admin1Email))))
+                .andExpect(jsonPath("$.data.items[*].email", not(hasItem(admin2Email))))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(mgrEmail)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(staffEmail)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(cashierEmail)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(deliveryEmail)))
+                .andExpect(jsonPath("$.data.items[*].email", hasItem(customEmail)));
+
+        // Membership listing endpoint also enforces the same hierarchy filter
+        UUID ownerMembershipId = findMembershipIdByUserIdInDb(visCompanyId, ownerUserId);
+        UUID admin2MembershipId = findMembershipIdByUserIdInDb(visCompanyId, admin2UserId);
+        mockMvc.perform(get(ApiPaths.MEMBERSHIPS_BASE + "/company?size=20")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(5))
+                .andExpect(jsonPath("$.data.items[*].userId", not(hasItem(ownerUserId.toString()))))
+                .andExpect(jsonPath("$.data.items[*].userId", not(hasItem(admin2UserId.toString()))));
+
+        // Direct user inspection, updates, role updates, and deactivation against Owner/peer Admin are forbidden
+        mockMvc.perform(get(ApiPaths.USERS_BASE + "/" + ownerUserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(ApiPaths.USERS_BASE + "/" + admin2UserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch(ApiPaths.USERS_BASE + "/" + ownerUserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("fullName", "Tampered Owner"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(ApiPaths.MEMBERSHIPS_BASE + "/" + ownerMembershipId + "/deactivate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put(ApiPaths.MEMBERSHIPS_BASE + "/" + admin2MembershipId + "/roles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("roleIds", List.of(roleDeliveryId)))))
+                .andExpect(status().isForbidden());
+
+        // Direct user inspection of subordinate user succeeds
+        mockMvc.perform(get(ApiPaths.USERS_BASE + "/" + staffUserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin1Login.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value(staffEmail));
+    }
+
+    @Test
     void customerPortalIsStrictlyIsolatedFromInternalApisAndOtherCustomers() throws Exception {
         String staffEmail = "cust-mgr-" + shortRand() + "@acme.et";
         provisionUserWithMembership(companyAId, "Sales Mgr", staffEmail, STRONG_PASS, roleAdminId);

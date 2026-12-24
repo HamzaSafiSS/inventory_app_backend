@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
@@ -341,6 +343,81 @@ class JpaUserManagementServiceTest {
         assertThat(admins).hasSize(1);
         assertThat(admins.get(0).email()).isEqualTo("admin@acme.et");
         assertThat(admins.get(0).roles()).containsExactly(SystemRoleCodes.COMPANY_ADMINISTRATOR);
+    }
+
+    @Test
+    void companyAdministratorListsAndManagesOnlyUsersBelowRoleInHierarchy() {
+        UUID adminUserId = UUID.randomUUID();
+        AuthenticatedPrincipal adminPrincipal = new AuthenticatedPrincipal(
+                adminUserId,
+                "admin@acme.et",
+                "Company Admin",
+                "INTERNAL_USER",
+                UUID.randomUUID(),
+                companyId,
+                UUID.randomUUID(),
+                Set.of(SystemRoleCodes.COMPANY_ADMINISTRATOR),
+                Set.of("USER_VIEW", "USER_MANAGE"),
+                Set.of(),
+                Set.of(),
+                true,
+                false
+        );
+
+        UUID staffUserId = UUID.randomUUID();
+        UserEntity staffUser = new UserEntity("Staff User", "staff@acme.et", null, "$2a$10$h", AccountStatus.ACTIVE, true);
+        ReflectionTestUtils.setField(staffUser, "id", staffUserId);
+        Pageable pageable = PageRequest.of(0, 20);
+
+        when(membershipService.listVisibleCompanyMemberships(
+                companyId, Set.of(SystemRoleCodes.COMPANY_ADMINISTRATOR), pageable
+        )).thenReturn(new PagedResponse<>(
+                List.of(new CompanyMembershipView(
+                        UUID.randomUUID(), staffUserId, companyId, "ACTIVE", Instant.now(), null,
+                        Set.of(SystemRoleCodes.WAREHOUSE_STAFF)
+                )),
+                0, 20, 1, 1
+        ));
+        when(userRepository.findAllByIdIn(List.of(staffUserId))).thenReturn(List.of(staffUser));
+
+        PagedResponse<UserManagementService.CompanyUserView> listed = service.listCompanyUsers(adminPrincipal, pageable);
+        assertThat(listed.totalElements()).isEqualTo(1);
+        assertThat(listed.items()).hasSize(1);
+        assertThat(listed.items().get(0).email()).isEqualTo("staff@acme.et");
+
+        // Direct get/update of Company Owner or peer Company Administrator is denied
+        when(membershipService.findUserMembershipInCompany(ownerId, companyId))
+                .thenReturn(Optional.of(new CompanyMembershipView(
+                        UUID.randomUUID(), ownerId, companyId, "ACTIVE", Instant.now(), null,
+                        Set.of(SystemRoleCodes.COMPANY_OWNER)
+                )));
+        assertThatThrownBy(() -> service.getCompanyUser(adminPrincipal, ownerId))
+                .isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.updateCompanyUser(
+                adminPrincipal,
+                ownerId,
+                new UserManagementService.UpdateCompanyUserCommand("Hacked", null, null),
+                "127.0.0.1"
+        )).isInstanceOf(ForbiddenException.class);
+
+        UUID peerAdminId = UUID.randomUUID();
+        when(membershipService.findUserMembershipInCompany(peerAdminId, companyId))
+                .thenReturn(Optional.of(new CompanyMembershipView(
+                        UUID.randomUUID(), peerAdminId, companyId, "ACTIVE", Instant.now(), null,
+                        Set.of(SystemRoleCodes.COMPANY_ADMINISTRATOR)
+                )));
+        assertThatThrownBy(() -> service.getCompanyUser(adminPrincipal, peerAdminId))
+                .isInstanceOf(ForbiddenException.class);
+
+        // Direct get of subordinate user succeeds
+        when(membershipService.findUserMembershipInCompany(staffUserId, companyId))
+                .thenReturn(Optional.of(new CompanyMembershipView(
+                        UUID.randomUUID(), staffUserId, companyId, "ACTIVE", Instant.now(), null,
+                        Set.of(SystemRoleCodes.WAREHOUSE_STAFF)
+                )));
+        when(userRepository.findById(staffUserId)).thenReturn(Optional.of(staffUser));
+        UserManagementService.CompanyUserView staffView = service.getCompanyUser(adminPrincipal, staffUserId);
+        assertThat(staffView.email()).isEqualTo("staff@acme.et");
     }
 
     private AuthenticatedPrincipal ownerPrincipal(UUID activeCompanyId) {

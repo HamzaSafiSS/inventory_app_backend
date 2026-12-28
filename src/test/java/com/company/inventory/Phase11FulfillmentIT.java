@@ -848,9 +848,9 @@ class Phase11FulfillmentIT {
             List<String> serialNumbers
     ) {
         inventoryOperationsPort.receiveStock(new ReceiveStockCommand(
-                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "GOODS_RECEIPT",
-                batchNumber, null, expiryDate, serialNumbers, "GOODS_RECEIPT", null,
-                "GRN-SEED", "Seed stock", null, "SYSTEM", "127.0.0.1"
+                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "STOCK_IN",
+                batchNumber, null, expiryDate, serialNumbers, "STOCK_IN", null,
+                "STK-SEED", "Seed stock", null, "SYSTEM", "127.0.0.1"
         ));
     }
 

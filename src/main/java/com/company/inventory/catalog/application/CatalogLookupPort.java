@@ -8,7 +8,7 @@ import java.util.UUID;
 
 /**
  * Public cross-module lookup contract for catalog product variants.
- * Allows supplier, procurement, inventory, and order modules to verify variant ownership and pricing
+ * Allows inventory and order modules to verify variant ownership and pricing
  * without bypassing catalog module boundaries.
  */
 public interface CatalogLookupPort {

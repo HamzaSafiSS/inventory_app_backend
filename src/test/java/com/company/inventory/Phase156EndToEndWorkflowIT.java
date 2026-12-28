@@ -103,7 +103,6 @@ class Phase156EndToEndWorkflowIT {
     private UUID uomAId;
     private UUID categoryBId;
     private UUID uomBId;
-    private UUID supplierAId;
     private UUID customerAId;
     private UUID customerAAddressId;
     private UUID customerBId;
@@ -167,8 +166,6 @@ class Phase156EndToEndWorkflowIT {
         uomAId = createUom(ownerA, "Piece-" + s, "EA-" + s);
         categoryBId = createCategory(ownerB, "Industrial-" + s);
         uomBId = createUom(ownerB, "Box-" + s, "BX-" + s);
-
-        supplierAId = createSupplier(ownerA, "SUPA-" + s, "Addis Wholesale Suppliers");
 
         // Portal customers
         portalEmail = "p156-portal-" + s + "@customer.et";
@@ -342,12 +339,12 @@ class Phase156EndToEndWorkflowIT {
         BrowserHttpSession ownerA = newSession();
         loginEmployee(ownerA, ownerAEmail, STRONG_PASS, companyAId);
         UUID varId = createProductAndVariant(ownerA, categoryAId, uomAId, "SEC-" + s, new BigDecimal("500.00"), false, false);
-        assertThat(ownerA.post(ApiPaths.INVENTORY_BASE + "/receipts", Map.of(
+        assertThat(ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseA1Id,
                 "productVariantId", varId,
                 "quantity", new BigDecimal("5"),
                 "unitCost", new BigDecimal("180.00"),
-                "referenceCode", "GRN-SEC-" + s
+                "referenceCode", "STK-SEC-" + s
         ), idem(), true).statusCode()).isEqualTo(201);
 
         // WH1 staff allowed on WH1, blocked on WH2, and blocked/redacted from all cost data
@@ -401,69 +398,93 @@ class Phase156EndToEndWorkflowIT {
         loginEmployee(cashierA, cashierAEmail, STRONG_PASS, companyAId);
         loginEmployee(driverA, driverAEmail, STRONG_PASS, companyAId);
 
-        // -------- Workflow A + B: Product, Variant (batch+expiry), Procurement PO -> Approve -> Receive with discrepancies, Adjust, Transfer --------
+        // -------- Workflow A + B: Product, Variant (batch+expiry), Direct Stock-In (Owner initial cost + WH1 Staff fallback cost), Adjust, Transfer --------
         UUID variantId = createProductAndVariant(ownerA, categoryAId, uomAId, "E2E-" + s, new BigDecimal("500.00"), true, true);
         LocalDate expiry = LocalDate.now(ZoneOffset.UTC).plusDays(120);
 
-        HttpResponse<String> poCreate = ownerA.post(ApiPaths.PURCHASE_ORDERS_BASE, Map.of(
-                "poNumber", "PO-E2E-" + s,
-                "supplierId", supplierAId,
+        // WH1 staff cannot submit unitCost or perform initial stock-in without prior cost layer
+        HttpResponse<String> staffWithCost = wh1Client.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseA1Id,
-                "items", List.of(Map.of(
-                        "productVariantId", variantId,
-                        "orderedQuantity", new BigDecimal("20"),
-                        "unitPrice", new BigDecimal("200.00")
-                ))
+                "productVariantId", variantId,
+                "quantity", new BigDecimal("5"),
+                "unitCost", new BigDecimal("200.00"),
+                "batchNumber", "LOT-E2E-" + s,
+                "expiryDate", expiry.toString()
         ), idem(), true);
-        assertThat(poCreate.statusCode()).isEqualTo(201);
-        UUID poId = UUID.fromString(readJson(poCreate).get("data").get("id").asString());
-        UUID poItemId = UUID.fromString(readJson(poCreate).get("data").get("items").get(0).get("id").asString());
+        assertThat(staffWithCost.statusCode()).isEqualTo(403);
 
-        assertThat(ownerA.post(ApiPaths.PURCHASE_ORDERS_BASE + "/" + poId + "/submit", Map.of(), idem(), true).statusCode()).isEqualTo(200);
-        // Segregated approver (cashier/admin or another owner — provision an admin briefly if allowCreatorSelfApproval=false)
-        String approverEmail = "p156-appr-" + s + "@acme.et";
-        provisionUserWithMembership(companyAId, "Approver A", approverEmail, roleAdminId);
-        BrowserHttpSession adminA = newSession();
-        loginEmployee(adminA, approverEmail, STRONG_PASS, companyAId);
-        assertThat(adminA.post(ApiPaths.PURCHASE_ORDERS_BASE + "/" + poId + "/approve", Map.of(), idem(), true).statusCode()).isEqualTo(200);
-
-        // Warehouse staff views receivable POs without unitPrice leakage (GAP-11)
-        HttpResponse<String> receivable = wh1Client.get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders/" + poId, true);
-        assertThat(receivable.statusCode()).isEqualTo(200);
-        assertThat(readJson(receivable).get("data").get("items").get(0).has("unitPrice")).isFalse();
-
-        // Receive 12 accepted, 1 damaged, 1 quarantined, 1 rejected, 1 short (LOT-E2E)
-        HttpResponse<String> grnRes = wh1Client.post(ApiPaths.GOODS_RECEIPTS_BASE, Map.of(
-                "receiptNumber", "GRN-E2E-" + s,
-                "purchaseOrderId", poId,
-                "items", List.of(Map.of(
-                        "purchaseOrderItemId", poItemId,
-                        "acceptedQuantity", new BigDecimal("12"),
-                        "damagedQuantity", new BigDecimal("1"),
-                        "quarantinedQuantity", new BigDecimal("1"),
-                        "rejectedQuantity", new BigDecimal("1"),
-                        "shortDeliveredQuantity", new BigDecimal("1"),
-                        "batchNumber", "LOT-E2E-" + s,
-                        "expiryDate", expiry.toString(),
-                        "discrepancyReason", "1 crushed, 1 wet carton, 1 wrong label, 1 short"
-                ))
+        HttpResponse<String> staffNoPriorLayer = wh1Client.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
+                "warehouseId", warehouseA1Id,
+                "productVariantId", variantId,
+                "quantity", new BigDecimal("5"),
+                "batchNumber", "LOT-E2E-" + s,
+                "expiryDate", expiry.toString()
         ), idem(), true);
-        assertThat(grnRes.statusCode()).isEqualTo(201);
-        UUID grnId = UUID.fromString(readJson(grnRes).get("data").get("id").asString());
-        assertThat(readJson(grnRes).get("data").get("items").get(0).has("unitPriceSnapshot")).isFalse();
+        assertThat(staffNoPriorLayer.statusCode()).isEqualTo(422);
+
+        // Owner establishes initial FIFO cost layer via Direct Stock-In (10 units @ 200 ETB)
+        HttpResponse<String> ownerStockIn = ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
+                "warehouseId", warehouseA1Id,
+                "productVariantId", variantId,
+                "quantity", new BigDecimal("10"),
+                "unitCost", new BigDecimal("200.00"),
+                "currency", "ETB",
+                "batchNumber", "LOT-E2E-" + s,
+                "expiryDate", expiry.toString(),
+                "referenceCode", "STK-INIT-" + s,
+                "reason", "Initial stock-in"
+        ), idem(), true);
+        assertThat(ownerStockIn.statusCode()).isEqualTo(201);
+        assertThat(readJson(ownerStockIn).get("data").get("referenceType").asString()).isEqualTo("STOCK_IN");
+
+        // WH1 staff adds 4 more units without submitting unitCost (resolves 200 ETB fallback, cost redacted in response)
+        HttpResponse<String> staffStockIn = wh1Client.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
+                "warehouseId", warehouseA1Id,
+                "productVariantId", variantId,
+                "quantity", new BigDecimal("4"),
+                "batchNumber", "LOT-E2E-" + s,
+                "expiryDate", expiry.toString(),
+                "referenceCode", "STK-WH1-" + s,
+                "reason", "Replenishment stock-in"
+        ), idem(), true);
+        assertThat(staffStockIn.statusCode()).isEqualTo(201);
+        assertThat(readJson(staffStockIn).get("data").has("unitCost")).isFalse();
+        assertThat(readJson(staffStockIn).get("data").has("totalCost")).isFalse();
+
+        // Mark 1 damaged and 1 quarantined via Stock Adjustment (leaving 12 available)
+        assertThat(wh1Client.post(ApiPaths.INVENTORY_BASE + "/adjustments", Map.of(
+                "warehouseId", warehouseA1Id,
+                "productVariantId", variantId,
+                "adjustmentType", "MARK_DAMAGED",
+                "quantity", new BigDecimal("1"),
+                "batchNumber", "LOT-E2E-" + s,
+                "reasonCode", "DAMAGED_IN_HANDLING"
+        ), idem(), true).statusCode()).isEqualTo(201);
+        assertThat(wh1Client.post(ApiPaths.INVENTORY_BASE + "/adjustments", Map.of(
+                "warehouseId", warehouseA1Id,
+                "productVariantId", variantId,
+                "adjustmentType", "MARK_QUARANTINED",
+                "quantity", new BigDecimal("1"),
+                "batchNumber", "LOT-E2E-" + s,
+                "reasonCode", "QUALITY_HOLD"
+        ), idem(), true).statusCode()).isEqualTo(201);
 
         // Verify WH1 inventory balance: 12 available (damaged + quarantined excluded from available!)
-        HttpResponse<String> availAfterGrn = ownerA.get(
+        HttpResponse<String> availAfterStockIn = ownerA.get(
                 ApiPaths.INVENTORY_BASE + "/availability?warehouseId=" + warehouseA1Id + "&productVariantId=" + varStr(variantId), true);
-        assertThat(readJson(availAfterGrn).get("data").get("availableQuantity").decimalValue()).isEqualByComparingTo("12");
-        assertThat(readJson(availAfterGrn).get("data").get("damagedQuantity").decimalValue()).isEqualByComparingTo("1");
-        assertThat(readJson(availAfterGrn).get("data").get("quarantinedQuantity").decimalValue()).isEqualByComparingTo("1");
+        assertThat(readJson(availAfterStockIn).get("data").get("availableQuantity").decimalValue()).isEqualByComparingTo("12");
+        assertThat(readJson(availAfterStockIn).get("data").get("damagedQuantity").decimalValue()).isEqualByComparingTo("1");
+        assertThat(readJson(availAfterStockIn).get("data").get("quarantinedQuantity").decimalValue()).isEqualByComparingTo("1");
 
-        // Verify FIFO layer (owner sees unitCost=200; WH1 staff does not)
+        // Verify FIFO layer (owner sees unitCost=200 and sourceType=STOCK_IN; WH1 staff cannot query costing)
         HttpResponse<String> layersRes = ownerA.get(
                 ApiPaths.COSTING_BASE + "/layers?warehouseId=" + warehouseA1Id + "&productVariantId=" + variantId, true);
         assertThat(layersRes.statusCode()).isEqualTo(200);
         assertThat(readJson(layersRes).get("data").get("items").get(0).get("unitCost").decimalValue()).isEqualByComparingTo("200");
+        assertThat(readJson(layersRes).get("data").get("items").get(0).get("sourceType").asString()).isEqualTo("STOCK_IN");
+        assertThat(wh1Client.get(
+                ApiPaths.COSTING_BASE + "/layers?warehouseId=" + warehouseA1Id + "&productVariantId=" + variantId, true).statusCode())
+                .isEqualTo(403);
 
         // Warehouse Transfer: 2 units WH1 -> WH2
         HttpResponse<String> trfCreate = wh1Client.post(ApiPaths.STOCK_TRANSFERS_BASE, Map.of(
@@ -610,7 +631,7 @@ class Phase156EndToEndWorkflowIT {
         // Standard quantity-tracked variant completes full return+refund workflow cleanly here;
         // batch-, expiry-, serial-, and combined-tracked return inspections are verified in Phase156TrackedReturnsIT.
         UUID retVarId = createProductAndVariant(ownerA, categoryAId, uomAId, "RETSTD-" + s, new BigDecimal("500.00"), false, false);
-        assertThat(ownerA.post(ApiPaths.INVENTORY_BASE + "/receipts", Map.of(
+        assertThat(ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseA1Id, "productVariantId", retVarId,
                 "quantity", new BigDecimal("5"), "unitCost", new BigDecimal("200.00")
         ), idem(), true).statusCode()).isEqualTo(201);
@@ -719,13 +740,13 @@ class Phase156EndToEndWorkflowIT {
         loginEmployee(ownerB, ownerBEmail, STRONG_PASS, companyBId);
 
         UUID varA = createProductAndVariant(ownerA, categoryAId, uomAId, "PORTA-" + s, new BigDecimal("300.00"), false, false);
-        assertThat(ownerA.post(ApiPaths.INVENTORY_BASE + "/receipts", Map.of(
+        assertThat(ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseA1Id, "productVariantId", varA,
                 "quantity", new BigDecimal("10"), "unitCost", new BigDecimal("120.00")
         ), idem(), true).statusCode()).isEqualTo(201);
 
         UUID varB = createProductAndVariant(ownerB, categoryBId, uomBId, "PORTB-" + s, new BigDecimal("450.00"), false, false);
-        assertThat(ownerB.post(ApiPaths.INVENTORY_BASE + "/receipts", Map.of(
+        assertThat(ownerB.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseB1Id, "productVariantId", varB,
                 "quantity", new BigDecimal("10"), "unitCost", new BigDecimal("200.00")
         ), idem(), true).statusCode()).isEqualTo(201);
@@ -800,15 +821,15 @@ class Phase156EndToEndWorkflowIT {
         Map<String, Object> receiptBody = Map.of(
                 "warehouseId", warehouseA1Id, "productVariantId", varId,
                 "quantity", new BigDecimal("5"), "unitCost", new BigDecimal("40.00"));
-        HttpResponse<String> first = ownerA.post(ApiPaths.INVENTORY_BASE + "/receipts", receiptBody, sameKey, true);
-        HttpResponse<String> replay = ownerA.post(ApiPaths.INVENTORY_BASE + "/receipts", receiptBody, sameKey, true);
+        HttpResponse<String> first = ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", receiptBody, sameKey, true);
+        HttpResponse<String> replay = ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", receiptBody, sameKey, true);
         assertThat(first.statusCode()).isEqualTo(201);
         assertThat(replay.statusCode()).isEqualTo(201);
         assertThat(replay.headers().firstValue(HttpHeaderConstants.IDEMPOTENCY_REPLAYED_HEADER)).contains("true");
         assertThat(readJson(replay).get("data").get("id").asString())
                 .isEqualTo(readJson(first).get("data").get("id").asString());
 
-        HttpResponse<String> conflict = ownerA.post(ApiPaths.INVENTORY_BASE + "/receipts", Map.of(
+        HttpResponse<String> conflict = ownerA.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseA1Id, "productVariantId", varId,
                 "quantity", new BigDecimal("99"), "unitCost", new BigDecimal("40.00")), sameKey, true);
         assertThat(conflict.statusCode()).isEqualTo(409);
@@ -910,13 +931,6 @@ class Phase156EndToEndWorkflowIT {
     private UUID createUom(BrowserHttpSession client, String name, String symbol) throws Exception {
         HttpResponse<String> res = client.post(ApiPaths.UNITS_OF_MEASURE_BASE,
                 Map.of("unitName", name, "unitSymbol", symbol), null, true);
-        assertThat(res.statusCode()).isEqualTo(201);
-        return UUID.fromString(readJson(res).get("data").get("id").asString());
-    }
-
-    private UUID createSupplier(BrowserHttpSession client, String code, String name) throws Exception {
-        HttpResponse<String> res = client.post(ApiPaths.SUPPLIERS_BASE,
-                Map.of("supplierCode", code, "supplierName", name), null, true);
         assertThat(res.statusCode()).isEqualTo(201);
         return UUID.fromString(readJson(res).get("data").get("id").asString());
     }

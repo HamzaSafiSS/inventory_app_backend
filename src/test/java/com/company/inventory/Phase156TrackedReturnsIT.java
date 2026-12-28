@@ -722,7 +722,7 @@ class Phase156TrackedReturnsIT {
         if (serialNumbers != null) {
             payload.put("serialNumbers", serialNumbers);
         }
-        HttpResponse<String> res = client.post(ApiPaths.INVENTORY_BASE + "/receipts", payload, idem(), true);
+        HttpResponse<String> res = client.post(ApiPaths.INVENTORY_BASE + "/stock-in", payload, idem(), true);
         assertThat(res.statusCode()).isEqualTo(201);
     }
 

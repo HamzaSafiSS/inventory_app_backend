@@ -91,7 +91,7 @@ class AuthorizationGuardTest {
     }
 
     @Test
-    void separatesInventoryBalanceAccessFromCostingAndReceivableVisibility() {
+    void separatesInventoryBalanceAndStockInAccessFromCostingVisibility() {
         UUID companyId = UUID.randomUUID();
         UUID wh1 = UUID.randomUUID();
 
@@ -106,13 +106,14 @@ class AuthorizationGuardTest {
         );
 
         assertThat(guard.hasCompanyPermission("INVENTORY_VIEW")).isTrue();
+        assertThat(guard.hasCompanyPermission("INVENTORY_STOCK_IN")).isFalse();
         assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isFalse();
         assertThat(cashier.hasPermission("INVENTORY_COST_VIEW")).isFalse();
 
         AuthenticatedPrincipal warehouseStaff = new AuthenticatedPrincipal(
                 UUID.randomUUID(), "wh@acme.et", "Staff", "INTERNAL_USER",
                 UUID.randomUUID(), companyId, UUID.randomUUID(),
-                Set.of("WAREHOUSE_STAFF"), Set.of("INVENTORY_VIEW", "GOODS_RECEIPT_CREATE"),
+                Set.of("WAREHOUSE_STAFF"), Set.of("INVENTORY_VIEW", "INVENTORY_STOCK_IN"),
                 Set.of(), Set.of(wh1), false
         );
         SecurityContextHolder.getContext().setAuthentication(
@@ -120,13 +121,13 @@ class AuthorizationGuardTest {
         );
 
         assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isFalse();
-        assertThat(guard.hasAnyCompanyPermission("GOODS_RECEIPT_CREATE", "PURCHASE_ORDER_VIEW")).isTrue();
-        assertThat(guard.hasCompanyPermission("PURCHASE_ORDER_VIEW")).isFalse();
+        assertThat(guard.hasCompanyPermission("INVENTORY_STOCK_IN")).isTrue();
+        assertThat(guard.hasCompanyPermission("INVENTORY_ADJUST")).isFalse();
 
         AuthenticatedPrincipal manager = new AuthenticatedPrincipal(
                 UUID.randomUUID(), "mgr@acme.et", "Manager", "INTERNAL_USER",
                 UUID.randomUUID(), companyId, UUID.randomUUID(),
-                Set.of("BRANCH_WAREHOUSE_MANAGER"), Set.of("INVENTORY_VIEW", "INVENTORY_COST_VIEW", "PURCHASE_ORDER_VIEW"),
+                Set.of("BRANCH_WAREHOUSE_MANAGER"), Set.of("INVENTORY_VIEW", "INVENTORY_COST_VIEW", "INVENTORY_STOCK_IN"),
                 Set.of(), Set.of(wh1), false
         );
         SecurityContextHolder.getContext().setAuthentication(
@@ -134,6 +135,7 @@ class AuthorizationGuardTest {
         );
 
         assertThat(guard.hasCompanyPermission("INVENTORY_COST_VIEW")).isTrue();
+        assertThat(guard.hasCompanyPermission("INVENTORY_STOCK_IN")).isTrue();
         assertThat(guard.canAccessWarehouse(wh1)).isTrue();
     }
 

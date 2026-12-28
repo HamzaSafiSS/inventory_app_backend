@@ -44,10 +44,6 @@ class Phase7RlsIsolationRepositoryIT {
         UUID customerB = UUID.randomUUID();
         UUID addressA = UUID.randomUUID();
         UUID addressB = UUID.randomUUID();
-        UUID supplierA = UUID.randomUUID();
-        UUID supplierB = UUID.randomUUID();
-        UUID supplierProductA = UUID.randomUUID();
-        UUID supplierProductB = UUID.randomUUID();
 
         try {
             transactionTemplate.executeWithoutResult(status -> {
@@ -127,23 +123,6 @@ class Phase7RlsIsolationRepositoryIT {
                         "INSERT INTO customer_addresses (id, company_id, customer_id, address_type, country, city, is_default, status) VALUES (?, ?, ?, 'DELIVERY', 'Ethiopia', 'Adama', true, 'ACTIVE')",
                         addressB, companyB, customerB
                 );
-
-                jdbcTemplate.update(
-                        "INSERT INTO suppliers (id, company_id, supplier_code, supplier_name, status) VALUES (?, ?, 'SUP-A', 'Supplier A', 'ACTIVE')",
-                        supplierA, companyA
-                );
-                jdbcTemplate.update(
-                        "INSERT INTO suppliers (id, company_id, supplier_code, supplier_name, status) VALUES (?, ?, 'SUP-B', 'Supplier B', 'ACTIVE')",
-                        supplierB, companyB
-                );
-                jdbcTemplate.update(
-                        "INSERT INTO supplier_products (id, company_id, supplier_id, product_variant_id, last_purchase_price, currency, is_preferred_supplier, status) VALUES (?, ?, ?, ?, 75.5000, 'ETB', true, 'ACTIVE')",
-                        supplierProductA, companyA, supplierA, variantA
-                );
-                jdbcTemplate.update(
-                        "INSERT INTO supplier_products (id, company_id, supplier_id, product_variant_id, last_purchase_price, currency, is_preferred_supplier, status) VALUES (?, ?, ?, ?, 150.2500, 'ETB', true, 'ACTIVE')",
-                        supplierProductB, companyB, supplierB, variantB
-                );
             });
 
             // Cross-tenant composite FKs block linking Company A rows to Company B parents
@@ -152,14 +131,6 @@ class Phase7RlsIsolationRepositoryIT {
                 jdbcTemplate.update(
                         "INSERT INTO products (id, company_id, category_id, product_name, status) VALUES (?, ?, ?, 'Cross Tenant Product', 'ACTIVE')",
                         UUID.randomUUID(), companyA, categoryB
-                );
-            })).isInstanceOf(DataAccessException.class);
-
-            assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-                jdbcTemplate.queryForObject("SELECT set_config('app.rls_scope', 'PLATFORM_ADMIN', true)", String.class);
-                jdbcTemplate.update(
-                        "INSERT INTO supplier_products (id, company_id, supplier_id, product_variant_id, currency, status) VALUES (?, ?, ?, ?, 'ETB', 'ACTIVE')",
-                        UUID.randomUUID(), companyA, supplierA, variantB
                 );
             })).isInstanceOf(DataAccessException.class);
 
@@ -179,8 +150,6 @@ class Phase7RlsIsolationRepositoryIT {
                 assertThat(countByIds("products", productA, productB)).isZero();
                 assertThat(countByIds("product_variants", variantA, variantB)).isZero();
                 assertThat(countByIds("customer_addresses", addressA, addressB)).isZero();
-                assertThat(countByIds("suppliers", supplierA, supplierB)).isZero();
-                assertThat(countByIds("supplier_products", supplierProductA, supplierProductB)).isZero();
             });
 
             // With Company A active, only Company A rows are visible
@@ -192,23 +161,19 @@ class Phase7RlsIsolationRepositoryIT {
                 assertThat(countByIds("products", productA, productB)).isEqualTo(1);
                 assertThat(countByIds("product_variants", variantA, variantB)).isEqualTo(1);
                 assertThat(countByIds("customer_addresses", addressA, addressB)).isEqualTo(1);
-                assertThat(countByIds("suppliers", supplierA, supplierB)).isEqualTo(1);
-                assertThat(countByIds("supplier_products", supplierProductA, supplierProductB)).isEqualTo(1);
             });
 
             // RLS WITH CHECK prevents inserting Company B rows while Company A context is active
             assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
                 jdbcTemplate.queryForObject("SELECT set_config('app.current_company_id', ?, true)", String.class, companyA.toString());
                 jdbcTemplate.update(
-                        "INSERT INTO suppliers (id, company_id, supplier_code, supplier_name, status) VALUES (?, ?, 'SPOOF', 'Spoof Supplier', 'ACTIVE')",
+                        "INSERT INTO categories (id, company_id, category_name, status) VALUES (?, ?, 'Spoof Category', 'ACTIVE')",
                         UUID.randomUUID(), companyB
                 );
             })).isInstanceOf(DataAccessException.class);
         } finally {
             transactionTemplate.executeWithoutResult(status -> {
                 jdbcTemplate.queryForObject("SELECT set_config('app.rls_scope', 'PLATFORM_ADMIN', true)", String.class);
-                jdbcTemplate.update("DELETE FROM supplier_products WHERE id IN (?, ?)", supplierProductA, supplierProductB);
-                jdbcTemplate.update("DELETE FROM suppliers WHERE id IN (?, ?)", supplierA, supplierB);
                 jdbcTemplate.update("DELETE FROM customer_addresses WHERE id IN (?, ?)", addressA, addressB);
                 jdbcTemplate.update("DELETE FROM customers WHERE id IN (?, ?)", customerA, customerB);
                 jdbcTemplate.update("DELETE FROM product_variants WHERE id IN (?, ?)", variantA, variantB);

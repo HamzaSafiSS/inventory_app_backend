@@ -672,9 +672,9 @@ class Phase12DeliveryIT {
 
     private void receiveDirect(UUID warehouseId, UUID variantId, BigDecimal qty, BigDecimal unitCost) {
         inventoryOperationsPort.receiveStock(new ReceiveStockCommand(
-                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "GOODS_RECEIPT",
-                null, null, null, List.of(), "GOODS_RECEIPT", null,
-                "GRN-SEED", "Seed stock", null, "SYSTEM", "127.0.0.1"
+                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "STOCK_IN",
+                null, null, null, List.of(), "STOCK_IN", null,
+                "STK-SEED", "Seed stock", null, "SYSTEM", "127.0.0.1"
         ));
     }
 

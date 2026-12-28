@@ -73,7 +73,7 @@ class InventoryDomainRulesTest {
 
         FifoCostLayerEntity layer = new FifoCostLayerEntity(
                 companyId, warehouseId, variantId, null,
-                CostLayerSourceType.GOODS_RECEIPT, null, "GRN-1",
+                CostLayerSourceType.STOCK_IN, null, "STK-1",
                 null, null, new BigDecimal("125.50"), "ETB",
                 new BigDecimal("10"), now, now
         );
@@ -85,6 +85,16 @@ class InventoryDomainRulesTest {
         assertThat(layer.consume(new BigDecimal("10"))).isEqualByComparingTo("6.0000");
         assertThat(layer.getRemainingQuantity()).isEqualByComparingTo("0.0000");
         assertThat(layer.getStatus()).isEqualTo(CostLayerStatus.DEPLETED);
+
+        // Historical GOODS_RECEIPT layers remain valid and consumable
+        FifoCostLayerEntity legacyLayer = new FifoCostLayerEntity(
+                companyId, warehouseId, variantId, null,
+                CostLayerSourceType.GOODS_RECEIPT, null, "GRN-1",
+                null, null, new BigDecimal("100.00"), "ETB",
+                new BigDecimal("5"), now, now
+        );
+        assertThat(legacyLayer.consume(new BigDecimal("2"))).isEqualByComparingTo("2.0000");
+        assertThat(legacyLayer.getRemainingQuantity()).isEqualByComparingTo("3.0000");
     }
 
     @Test

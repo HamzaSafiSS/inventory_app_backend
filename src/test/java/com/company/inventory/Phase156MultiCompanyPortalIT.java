@@ -985,7 +985,7 @@ class Phase156MultiCompanyPortalIT {
                         "expiryTrackingEnabled", false
                 )
         ), null, true)).get("data").get("id").asString());
-        assertThat(owner.post(ApiPaths.INVENTORY_BASE + "/receipts", Map.of(
+        assertThat(owner.post(ApiPaths.INVENTORY_BASE + "/stock-in", Map.of(
                 "warehouseId", warehouseId,
                 "productVariantId", variantId,
                 "quantity", new BigDecimal("20"),

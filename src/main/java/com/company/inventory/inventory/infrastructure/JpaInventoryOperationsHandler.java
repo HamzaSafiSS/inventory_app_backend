@@ -21,7 +21,6 @@ import com.company.inventory.inventory.application.InventoryOperationsPort.Avail
 import com.company.inventory.inventory.application.InventoryOperationsPort.DispatchStockCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.MovementView;
 import com.company.inventory.inventory.application.InventoryOperationsPort.OriginalDispatchCostView;
-import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveInspectedGoodsCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveReturnedGoodsCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReceiveStockCommand;
 import com.company.inventory.inventory.application.InventoryOperationsPort.ReservationLineInput;
@@ -116,52 +115,67 @@ class JpaInventoryOperationsHandler {
 
     @Transactional
     MovementView receiveStock(ReceiveStockCommand command) {
-        BigDecimal qty = MoneyConstants.normalizeStorageAmount(command.quantity());
-        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessRuleException("INVALID_QUANTITY", "Receipt quantity must be greater than zero");
-        }
-        return receiveInspectedGoods(new ReceiveInspectedGoodsCommand(
-                command.companyId(),
-                command.warehouseId(),
-                command.productVariantId(),
-                qty,
-                BigDecimal.ZERO,
-                BigDecimal.ZERO,
-                command.unitCost(),
-                command.currency(),
-                command.costSourceType(),
-                command.batchNumber(),
-                command.manufactureDate(),
-                command.expiryDate(),
-                command.serialNumbers(),
-                List.of(),
-                List.of(),
-                command.referenceType(),
-                command.referenceId(),
-                command.referenceCode(),
-                command.reason(),
-                command.actorUserId(),
-                command.actorType(),
-                command.ipAddress()
-        ));
+        return receiveStock(command, true);
     }
 
     @Transactional
-    MovementView receiveInspectedGoods(ReceiveInspectedGoodsCommand command) {
+    MovementView receiveStock(ReceiveStockCommand command, boolean includeCost) {
+        BigDecimal qty = MoneyConstants.normalizeStorageAmount(command.quantity());
+        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleException("INVALID_QUANTITY", "Stock-in quantity must be greater than zero");
+        }
+        tenantContextPort.applyTransactionTenantContext(command.companyId());
+        BigDecimal resolvedUnitCost = command.unitCost() != null
+                ? MoneyConstants.normalizeStorageAmount(command.unitCost())
+                : costingPort.findLatestUnitCost(command.companyId(), command.warehouseId(), command.productVariantId())
+                        .orElseThrow(() -> new BusinessRuleException(
+                                "UNIT_COST_REQUIRED",
+                                "unitCost is required when adding initial stock with no prior FIFO cost layer"
+                        ));
+        String costSourceType = helper.trimToNull(command.costSourceType()) != null
+                ? command.costSourceType()
+                : "STOCK_IN";
+        String referenceType = helper.trimToNull(command.referenceType()) != null
+                ? command.referenceType()
+                : "STOCK_IN";
         return performInspectedReceipt(
-                command,
-                "GOODS_RECEIPT",
+                new InspectedReceiptInput(
+                        command.companyId(),
+                        command.warehouseId(),
+                        command.productVariantId(),
+                        qty,
+                        BigDecimal.ZERO,
+                        BigDecimal.ZERO,
+                        resolvedUnitCost,
+                        command.currency(),
+                        costSourceType,
+                        command.batchNumber(),
+                        command.manufactureDate(),
+                        command.expiryDate(),
+                        command.serialNumbers(),
+                        List.of(),
+                        List.of(),
+                        referenceType,
+                        command.referenceId(),
+                        command.referenceCode(),
+                        command.reason(),
+                        command.actorUserId(),
+                        command.actorType(),
+                        command.ipAddress()
+                ),
+                "STOCK_IN",
                 null,
                 null,
                 MovementType.RECEIPT,
-                "INVENTORY_STOCK_RECEIVED",
-                false
+                "INVENTORY_STOCK_IN",
+                false,
+                includeCost
         );
     }
 
     @Transactional
     MovementView receiveReturnedGoods(ReceiveReturnedGoodsCommand command) {
-        ReceiveInspectedGoodsCommand inspected = new ReceiveInspectedGoodsCommand(
+        InspectedReceiptInput inspected = new InspectedReceiptInput(
                 command.companyId(),
                 command.warehouseId(),
                 command.productVariantId(),
@@ -192,18 +206,20 @@ class JpaInventoryOperationsHandler {
                 command.costSourceReferenceId(),
                 MovementType.RETURN_RECEIPT,
                 "INVENTORY_RETURN_RESTOCKED",
+                true,
                 true
         );
     }
 
     private MovementView performInspectedReceipt(
-            ReceiveInspectedGoodsCommand command,
+            InspectedReceiptInput command,
             String defaultCostSourceType,
             UUID originCostLayerId,
             UUID costSourceReferenceId,
             MovementType primaryMovementType,
             String auditAction,
-            boolean allowDispatchedSerialReentry
+            boolean allowDispatchedSerialReentry,
+            boolean includeCost
     ) {
         UUID companyId = command.companyId();
         CompanyView company = companyManagementPort.requireActiveCompany(companyId);
@@ -437,7 +453,7 @@ class JpaInventoryOperationsHandler {
                 ),
                 command.ipAddress()
         ));
-        return helper.toMovementView(movement);
+        return helper.toMovementView(movement, includeCost);
     }
 
     @Transactional
@@ -1455,17 +1471,46 @@ class JpaInventoryOperationsHandler {
     }
 
     private String resolveCurrency(String rawCurrency, String companyCurrency) {
-        String trimmed = helper.trimToNull(rawCurrency);
-        if (trimmed == null) {
-            return companyCurrency;
-        }
-        if (!companyCurrency.equalsIgnoreCase(trimmed)) {
+        if (!MoneyConstants.DEFAULT_CURRENCY_CODE.equalsIgnoreCase(companyCurrency)) {
             throw new BusinessRuleException(
                     "UNSUPPORTED_CURRENCY",
-                    "Currency must match company default currency: " + companyCurrency
+                    "Only ETB currency is supported; company default currency is " + companyCurrency
             );
         }
-        return companyCurrency;
+        String trimmed = helper.trimToNull(rawCurrency);
+        if (trimmed != null && !MoneyConstants.DEFAULT_CURRENCY_CODE.equalsIgnoreCase(trimmed)) {
+            throw new BusinessRuleException(
+                    "UNSUPPORTED_CURRENCY",
+                    "Only ETB currency is supported"
+            );
+        }
+        return MoneyConstants.DEFAULT_CURRENCY_CODE;
+    }
+
+    private record InspectedReceiptInput(
+            UUID companyId,
+            UUID warehouseId,
+            UUID productVariantId,
+            BigDecimal acceptedQuantity,
+            BigDecimal damagedQuantity,
+            BigDecimal quarantinedQuantity,
+            BigDecimal unitCost,
+            String currency,
+            String costSourceType,
+            String batchNumber,
+            LocalDate manufactureDate,
+            LocalDate expiryDate,
+            List<String> acceptedSerialNumbers,
+            List<String> damagedSerialNumbers,
+            List<String> quarantinedSerialNumbers,
+            String referenceType,
+            UUID referenceId,
+            String referenceCode,
+            String reason,
+            UUID actorUserId,
+            String actorType,
+            String ipAddress
+    ) {
     }
 }
 

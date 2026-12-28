@@ -71,14 +71,14 @@ class Phase8RlsIsolationRepositoryIT {
                         balanceA, companyA, warehouseA, variantA);
                 jdbcTemplate.update("INSERT INTO inventory_balances (id, company_id, warehouse_id, product_variant_id, on_hand_quantity, reserved_quantity, damaged_quantity, quarantined_quantity, in_transit_quantity) VALUES (?, ?, ?, ?, 10, 0, 0, 0, 0)",
                         balanceB, companyB, warehouseB, variantB);
-                jdbcTemplate.update("INSERT INTO fifo_cost_layers (id, company_id, warehouse_id, product_variant_id, source_type, unit_cost, currency, initial_quantity, remaining_quantity, acquired_at, received_at, status) VALUES (?, ?, ?, ?, 'GOODS_RECEIPT', 50.0000, 'ETB', 10, 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ACTIVE')",
+                jdbcTemplate.update("INSERT INTO fifo_cost_layers (id, company_id, warehouse_id, product_variant_id, source_type, unit_cost, currency, initial_quantity, remaining_quantity, acquired_at, received_at, status) VALUES (?, ?, ?, ?, 'STOCK_IN', 50.0000, 'ETB', 10, 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ACTIVE')",
                         layerA, companyA, warehouseA, variantA);
                 jdbcTemplate.update("INSERT INTO fifo_cost_layers (id, company_id, warehouse_id, product_variant_id, source_type, unit_cost, currency, initial_quantity, remaining_quantity, acquired_at, received_at, status) VALUES (?, ?, ?, ?, 'GOODS_RECEIPT', 60.0000, 'ETB', 10, 10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ACTIVE')",
                         layerB, companyB, warehouseB, variantB);
 
                 jdbcTemplate.update("INSERT INTO cost_transactions (id, company_id, warehouse_id, product_variant_id, cost_layer_id, transaction_type, quantity, unit_cost, total_cost, currency) VALUES (?, ?, ?, ?, ?, 'LAYER_CREATED', 10, 50.0000, 500.0000, 'ETB')",
                         costTxA, companyA, warehouseA, variantA, layerA);
-                jdbcTemplate.update("INSERT INTO inventory_movements (id, company_id, warehouse_id, product_variant_id, movement_type, quantity, balance_before_on_hand, balance_after_on_hand, reserved_before, reserved_after, currency, reference_type) VALUES (?, ?, ?, ?, 'RECEIPT', 10, 0, 10, 0, 0, 'ETB', 'GOODS_RECEIPT')",
+                jdbcTemplate.update("INSERT INTO inventory_movements (id, company_id, warehouse_id, product_variant_id, movement_type, quantity, balance_before_on_hand, balance_after_on_hand, reserved_before, reserved_after, currency, reference_type) VALUES (?, ?, ?, ?, 'RECEIPT', 10, 0, 10, 0, 0, 'ETB', 'STOCK_IN')",
                         movementA, companyA, warehouseA, variantA);
             });
 

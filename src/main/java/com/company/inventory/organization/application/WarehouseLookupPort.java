@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * Public cross-module lookup contract for company warehouses.
- * Allows inventory, procurement, order, and fulfillment modules to validate warehouse ownership
+ * Allows inventory, order, and fulfillment modules to validate warehouse ownership
  * and active status without bypassing {@code organization} module boundaries.
  */
 public interface WarehouseLookupPort {

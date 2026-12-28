@@ -108,12 +108,6 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
 
     @Override
     @Transactional
-    public MovementView receiveInspectedGoods(ReceiveInspectedGoodsCommand command) {
-        return operationsHandler.receiveInspectedGoods(command);
-    }
-
-    @Override
-    @Transactional
     public MovementView dispatchStock(DispatchStockCommand command) {
         return operationsHandler.dispatchStock(command);
     }
@@ -394,12 +388,19 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
 
     @Override
     @Transactional
-    public MovementView receiveStock(
+    public MovementView stockIn(
             AuthenticatedPrincipal principal,
-            ReceiveStockApiCommand command,
+            StockInApiCommand command,
             String ipAddress
     ) {
         UUID companyId = prepareTenant(principal, command.warehouseId());
+        boolean includeCost = principal.hasPermission("INVENTORY_COST_VIEW");
+        if (command.unitCost() != null && !includeCost) {
+            throw new ForbiddenException(
+                    "COST_VISIBILITY_REQUIRED",
+                    "You do not have permission to view or submit unit acquisition cost"
+            );
+        }
         return operationsHandler.receiveStock(new ReceiveStockCommand(
                 companyId,
                 command.warehouseId(),
@@ -407,19 +408,19 @@ class JpaInventoryService implements InventoryOperationsPort, InventoryService {
                 command.quantity(),
                 command.unitCost(),
                 command.currency(),
-                "GOODS_RECEIPT",
+                "STOCK_IN",
                 command.batchNumber(),
                 command.manufactureDate(),
                 command.expiryDate(),
                 command.serialNumbers(),
-                "MANUAL_RECEIPT",
+                "STOCK_IN",
                 null,
                 command.referenceCode(),
                 command.reason(),
                 principal.principalId(),
                 principal.actorType(),
                 ipAddress
-        ));
+        ), includeCost);
     }
 
     @Override

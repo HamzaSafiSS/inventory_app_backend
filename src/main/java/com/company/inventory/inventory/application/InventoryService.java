@@ -58,9 +58,9 @@ public interface InventoryService {
             Pageable pageable
     );
 
-    MovementView receiveStock(
+    MovementView stockIn(
             AuthenticatedPrincipal principal,
-            ReceiveStockApiCommand command,
+            StockInApiCommand command,
             String ipAddress
     );
 
@@ -124,13 +124,12 @@ public interface InventoryService {
     );
 
     // Commands
-    record ReceiveStockApiCommand(
+    record StockInApiCommand(
             @NotNull(message = "warehouseId is required") UUID warehouseId,
             @NotNull(message = "productVariantId is required") UUID productVariantId,
             @NotNull(message = "quantity is required")
             @DecimalMin(value = "0.0001", inclusive = true, message = "quantity must be positive")
             BigDecimal quantity,
-            @NotNull(message = "unitCost is required")
             @DecimalMin(value = "0.0", inclusive = true, message = "unitCost must not be negative")
             BigDecimal unitCost,
             @Size(max = 3) String currency,

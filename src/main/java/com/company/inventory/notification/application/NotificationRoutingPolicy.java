@@ -26,8 +26,6 @@ public final class NotificationRoutingPolicy {
             Map.entry("RETURN_APPROVED", "REFUND_VIEW"),
             Map.entry("RETURN_REJECTED", "REFUND_VIEW"),
             Map.entry("RETURN_INSPECTED", "REFUND_VIEW"),
-            Map.entry("PROCUREMENT_PO_APPROVED", "PURCHASE_ORDER_VIEW"),
-            Map.entry("PROCUREMENT_GOODS_RECEIVED", "PURCHASE_ORDER_VIEW"),
             Map.entry("INVENTORY_STOCK_ADJUSTED", "INVENTORY_VIEW")
     );
 

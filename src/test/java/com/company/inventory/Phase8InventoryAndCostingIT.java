@@ -165,7 +165,7 @@ class Phase8InventoryAndCostingIT {
         UUID variantId = createVariant(ownerAToken, "FIFO-" + s, false, false, false);
 
         // Missing Idempotency-Key is rejected with 400
-        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of(
@@ -184,9 +184,9 @@ class Phase8InventoryAndCostingIT {
                 "productVariantId", variantId,
                 "quantity", new BigDecimal("10"),
                 "unitCost", new BigDecimal("50.00"),
-                "referenceCode", "GRN-001"
+                "referenceCode", "STK-001"
         );
-        MvcResult firstReceipt = mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        MvcResult firstReceipt = mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, idemKey1)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -198,7 +198,7 @@ class Phase8InventoryAndCostingIT {
         String firstMovementId = readJson(firstReceipt).get("data").get("id").asString();
 
         // Replay with same key & payload returns same movement without duplicating stock
-        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, idemKey1)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -208,7 +208,7 @@ class Phase8InventoryAndCostingIT {
                 .andExpect(jsonPath("$.data.id").value(firstMovementId));
 
         // Reuse same key with different payload -> 409 conflict
-        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, idemKey1)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -222,7 +222,7 @@ class Phase8InventoryAndCostingIT {
                 .andExpect(jsonPath("$.errors[0].code").value("IDEMPOTENCY_KEY_REUSED"));
 
         // Receive second layer: 10 @ 70 ETB
-        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "rcpt-2-" + s)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -231,7 +231,7 @@ class Phase8InventoryAndCostingIT {
                                 "productVariantId", variantId,
                                 "quantity", new BigDecimal("10"),
                                 "unitCost", new BigDecimal("70.00"),
-                                "referenceCode", "GRN-002"
+                                "referenceCode", "STK-002"
                         ))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.balanceAfterOnHand").value(20));
@@ -455,7 +455,7 @@ class Phase8InventoryAndCostingIT {
         UUID countVariant = createVariant(ownerAToken, "CNT-" + s, false, false, false);
 
         // 1. Serial tracking: count mismatch rejected, duplicate rejected, valid receipt + mark damaged + restore
-        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "ser-bad-" + s)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -469,7 +469,7 @@ class Phase8InventoryAndCostingIT {
                 .andExpect(status().is(422))
                 .andExpect(jsonPath("$.errors[0].code").value("SERIAL_COUNT_MISMATCH"));
 
-        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/receipts")
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
                         .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "ser-ok-" + s)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -767,6 +767,221 @@ class Phase8InventoryAndCostingIT {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void directStockInEnforcesPermissionsCostFallbackEtbCurrencyTrackingAndHistoricalContinuity() throws Exception {
+        String s = shortRand();
+        UUID variantId = createVariant(ownerAToken, "STK-" + s, true, true, true);
+        LocalDate expiry = LocalDate.now(ZoneOffset.UTC).plusDays(90);
+
+        // 1. Cashier lacks INVENTORY_STOCK_IN -> 403
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + cashierAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("1"),
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-CASH-" + s)
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // 2. Warehouse staff cannot stock-in to unassigned warehouse W2 -> 403
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA2Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("1"),
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-W2-" + s)
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // 3. Warehouse staff cannot submit unitCost -> 403
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "stk-cost-" + s)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("1"),
+                                "unitCost", new BigDecimal("120.00"),
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-COST-" + s)
+                        ))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errors[0].code").value("COST_VISIBILITY_REQUIRED"));
+
+        // 4. Warehouse staff cannot perform initial stock-in with no prior FIFO cost layer -> 422
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "stk-noprior-" + s)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("1"),
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-NOPRIOR-" + s)
+                        ))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errors[0].code").value("UNIT_COST_REQUIRED"));
+
+        // 5. Non-ETB currency rejected -> 422
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "stk-usd-" + s)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("2"),
+                                "unitCost", new BigDecimal("120.00"),
+                                "currency", "USD",
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-U1-" + s, "SN-U2-" + s)
+                        ))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errors[0].code").value("UNSUPPORTED_CURRENCY"));
+
+        // 6. Owner establishes initial Stock-In (2 units @ 120 ETB) with idempotency
+        String idemKey = "stk-init-" + s;
+        Map<String, Object> initPayload = Map.of(
+                "warehouseId", warehouseA1Id,
+                "productVariantId", variantId,
+                "quantity", new BigDecimal("2"),
+                "unitCost", new BigDecimal("120.00"),
+                "currency", "ETB",
+                "batchNumber", "LOT-" + s,
+                "expiryDate", expiry.toString(),
+                "serialNumbers", List.of("SN-1-" + s, "SN-2-" + s),
+                "referenceCode", "STK-REF-1-" + s,
+                "reason", "Initial stock-in"
+        );
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, idemKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(initPayload)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaderConstants.IDEMPOTENCY_REPLAYED_HEADER, "false"))
+                .andExpect(jsonPath("$.data.movementType").value("RECEIPT"))
+                .andExpect(jsonPath("$.data.referenceType").value("STOCK_IN"))
+                .andExpect(jsonPath("$.data.unitCost").value(120))
+                .andExpect(jsonPath("$.data.totalCost").value(240));
+
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, idemKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(initPayload)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaderConstants.IDEMPOTENCY_REPLAYED_HEADER, "true"));
+
+        // 7. Duplicate serial rejected -> 409
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "stk-dup-sn-" + s)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("1"),
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-1-" + s)
+                        ))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errors[0].code").value("DUPLICATE_SERIAL_NUMBER"));
+
+        // 8. Warehouse staff performs follow-up Stock-In without unitCost -> uses 120 ETB fallback, cost redacted in response & movement query
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "stk-staff-ok-" + s)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", variantId,
+                                "quantity", new BigDecimal("1"),
+                                "batchNumber", "LOT-" + s,
+                                "expiryDate", expiry.toString(),
+                                "serialNumbers", List.of("SN-3-" + s),
+                                "referenceCode", "STK-REF-2-" + s,
+                                "reason", "Staff replenishment"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.referenceType").value("STOCK_IN"))
+                .andExpect(jsonPath("$.data.unitCost").doesNotExist())
+                .andExpect(jsonPath("$.data.totalCost").doesNotExist());
+
+        mockMvc.perform(get(ApiPaths.INVENTORY_BASE + "/movements")
+                        .param("warehouseId", warehouseA1Id.toString())
+                        .param("productVariantId", variantId.toString())
+                        .param("movementType", "RECEIPT")
+                        .param("referenceType", "STOCK_IN")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(2)))
+                .andExpect(jsonPath("$.data.items[0].unitCost").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].totalCost").doesNotExist());
+
+        // 9. Historical GOODS_RECEIPT continuity & VOIDED exclusion vs DEPLETED fallback
+        UUID contVariantId = createVariant(ownerAToken, "CONT-" + s, false, false, false);
+        inventoryOperationsPort.receiveStock(new ReceiveStockCommand(
+                companyAId, warehouseA1Id, contVariantId, new BigDecimal("2"), new BigDecimal("90.00"),
+                "ETB", "GOODS_RECEIPT", null, null, null, List.of(), "GOODS_RECEIPT", null,
+                "GRN-HIST-" + s, "Legacy GRN", null, "SYSTEM", "127.0.0.1"
+        ));
+        // Insert a newer VOIDED layer (cost 999) to ensure VOIDED layers are ignored by fallback
+        transactionTemplate.executeWithoutResult(status -> {
+            jdbcTemplate.queryForObject("SELECT set_config('app.rls_scope', 'PLATFORM_ADMIN', true)", String.class);
+            jdbcTemplate.update(
+                    "INSERT INTO fifo_cost_layers (id, company_id, warehouse_id, product_variant_id, source_type, unit_cost, currency, initial_quantity, remaining_quantity, acquired_at, received_at, status) "
+                            + "VALUES (?, ?, ?, ?, 'STOCK_IN', 999.0000, 'ETB', 1, 0, CURRENT_TIMESTAMP + INTERVAL '1 second', CURRENT_TIMESTAMP + INTERVAL '1 second', 'VOIDED')",
+                    UUID.randomUUID(), companyAId, warehouseA1Id, contVariantId
+            );
+        });
+        // Deplete the legacy GOODS_RECEIPT layer completely via dispatch
+        MovementView consumedLegacy = inventoryOperationsPort.dispatchStock(new DispatchStockCommand(
+                companyAId, warehouseA1Id, contVariantId, null, null, new BigDecimal("2"),
+                List.of(), "MANUAL_DISPATCH", null, "DSP-HIST-" + s, "Consume legacy layer",
+                null, "SYSTEM", "127.0.0.1"
+        ));
+        assertThat(consumedLegacy.unitCost()).isEqualByComparingTo("90.0000");
+
+        // Staff stock-in with no ACTIVE layers must still resolve 90.00 from the DEPLETED legacy GOODS_RECEIPT layer (and ignore VOIDED 999)
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffW1Token)
+                        .header(HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, "stk-cont-" + s)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of(
+                                "warehouseId", warehouseA1Id,
+                                "productVariantId", contVariantId,
+                                "quantity", new BigDecimal("3"),
+                                "referenceCode", "STK-CONT-" + s,
+                                "reason", "Post-depletion stock-in"
+                        ))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers")
+                        .param("warehouseId", warehouseA1Id.toString())
+                        .param("productVariantId", contVariantId.toString())
+                        .param("status", "ACTIVE")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(1)))
+                .andExpect(jsonPath("$.data.items[0].sourceType").value("STOCK_IN"))
+                .andExpect(jsonPath("$.data.items[0].unitCost").value(90));
+    }
+
     // --- Helper methods ---
 
     private void receiveDirect(
@@ -779,8 +994,8 @@ class Phase8InventoryAndCostingIT {
             List<String> serials
     ) {
         inventoryOperationsPort.receiveStock(new ReceiveStockCommand(
-                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "GOODS_RECEIPT",
-                batchNumber, null, expiryDate, serials, "GOODS_RECEIPT", null, "GRN-TEST", "Test intake",
+                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "STOCK_IN",
+                batchNumber, null, expiryDate, serials, "STOCK_IN", null, "STK-TEST", "Test intake",
                 null, "SYSTEM", "127.0.0.1"
         ));
     }

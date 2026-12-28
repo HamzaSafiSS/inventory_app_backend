@@ -22,9 +22,9 @@ import com.company.inventory.inventory.application.InventoryService.CreateStockC
 import com.company.inventory.inventory.application.InventoryService.InventoryBalanceView;
 import com.company.inventory.inventory.application.InventoryService.InventoryBatchView;
 import com.company.inventory.inventory.application.InventoryService.InventorySerialItemView;
-import com.company.inventory.inventory.application.InventoryService.ReceiveStockApiCommand;
 import com.company.inventory.inventory.application.InventoryService.StockAdjustmentView;
 import com.company.inventory.inventory.application.InventoryService.StockCountView;
+import com.company.inventory.inventory.application.InventoryService.StockInApiCommand;
 import com.company.inventory.inventory.application.MovementFilterCriteria;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -243,28 +243,28 @@ public class InventoryController {
         ));
     }
 
-    @PostMapping("/receipts")
-    @PreAuthorize("@authz.hasAnyCompanyPermission('INVENTORY_ADJUST', 'GOODS_RECEIPT_CREATE') and @authz.canAccessWarehouse(#command.warehouseId())")
-    @Operation(summary = "Receive stock into a warehouse with FIFO cost layer and tracking creation")
-    public ResponseEntity<ApiResponse<MovementView>> receiveStock(
+    @PostMapping("/stock-in")
+    @PreAuthorize("@authz.hasCompanyPermission('INVENTORY_STOCK_IN') and @authz.canAccessWarehouse(#command.warehouseId())")
+    @Operation(summary = "Add stock directly into a warehouse with FIFO cost layer and tracking creation")
+    public ResponseEntity<ApiResponse<MovementView>> stockIn(
             @AuthenticationPrincipal AuthenticatedPrincipal principal,
             @RequestHeader(value = HttpHeaderConstants.IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
-            @Valid @RequestBody ReceiveStockApiCommand command,
+            @Valid @RequestBody StockInApiCommand command,
             HttpServletRequest request
     ) {
         String ip = HttpRequestMetadata.clientIp(request);
         IdempotencyResult<MovementView> result = idempotencyService.execute(
                 principal.activeCompanyId(),
-                "INVENTORY_RECEIVE_STOCK",
+                "INVENTORY_STOCK_IN",
                 idempotencyKey,
                 command,
                 HttpStatus.CREATED.value(),
                 MovementView.class,
-                () -> inventoryService.receiveStock(principal, command, ip)
+                () -> inventoryService.stockIn(principal, command, ip)
         );
         return ResponseEntity.status(result.httpStatus())
                 .header(HttpHeaderConstants.IDEMPOTENCY_REPLAYED_HEADER, String.valueOf(result.replayed()))
-                .body(ApiResponse.ok("Stock received successfully", result.payload()));
+                .body(ApiResponse.ok("Stock added successfully", result.payload()));
     }
 
     @GetMapping("/reservations")

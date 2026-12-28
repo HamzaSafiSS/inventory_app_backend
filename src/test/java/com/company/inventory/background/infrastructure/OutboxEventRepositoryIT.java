@@ -22,10 +22,10 @@ class OutboxEventRepositoryIT {
         UUID aggregateId = UUID.randomUUID();
         OutboxEventEntity entity = new OutboxEventEntity(
                 companyId,
-                "PurchaseOrder",
+                "InventoryBalance",
                 aggregateId,
-                "PurchaseOrderApproved",
-                "{\"poNumber\":\"PO-1\"}",
+                "INVENTORY_STOCK_IN",
+                "{\"quantity\":10}",
                 "corr-repo-1",
                 Instant.now()
         );

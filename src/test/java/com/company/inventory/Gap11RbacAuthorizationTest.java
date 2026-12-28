@@ -2,6 +2,7 @@ package com.company.inventory;
 
 import com.company.inventory.common.api.ApiPaths;
 import com.company.inventory.common.api.PagedResponse;
+import com.company.inventory.common.application.idempotency.IdempotencyResult;
 import com.company.inventory.common.application.idempotency.IdempotencyService;
 import com.company.inventory.common.application.security.AuthenticatedPrincipal;
 import com.company.inventory.common.config.AppProperties;
@@ -14,21 +15,16 @@ import com.company.inventory.costing.application.CostingPort;
 import com.company.inventory.identity.infrastructure.AuthorizationGuard;
 import com.company.inventory.inventory.api.InventoryController;
 import com.company.inventory.inventory.api.StockTransferController;
+import com.company.inventory.inventory.application.InventoryOperationsPort.MovementView;
 import com.company.inventory.inventory.application.InventoryService;
 import com.company.inventory.inventory.application.StockTransferService;
-import com.company.inventory.procurement.api.GoodsReceiptController;
-import com.company.inventory.procurement.api.PurchaseOrderController;
-import com.company.inventory.procurement.api.PurchaseRequestController;
-import com.company.inventory.procurement.application.GoodsReceiptService;
-import com.company.inventory.procurement.application.GoodsReceiptService.ReceivablePurchaseOrderDetailView;
-import com.company.inventory.procurement.application.PurchaseOrderService;
-import com.company.inventory.procurement.application.PurchaseRequestService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -57,10 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest({
         CostingController.class,
         InventoryController.class,
-        StockTransferController.class,
-        GoodsReceiptController.class,
-        PurchaseOrderController.class,
-        PurchaseRequestController.class
+        StockTransferController.class
 })
 @Import({
         SecurityConfig.class,
@@ -88,7 +81,7 @@ class Gap11RbacAuthorizationTest {
     private static final UUID BRANCH_ID = UUID.fromString("00000000-0000-0000-0000-000000000020");
     private static final UUID WAREHOUSE_1 = UUID.fromString("00000000-0000-0000-0000-000000000031");
     private static final UUID WAREHOUSE_2 = UUID.fromString("00000000-0000-0000-0000-000000000032");
-    private static final UUID PO_W1_ID = UUID.fromString("00000000-0000-0000-0000-000000000041");
+    private static final UUID VARIANT_1 = UUID.fromString("00000000-0000-0000-0000-000000000041");
 
     @Autowired
     private MockMvc mockMvc;
@@ -103,15 +96,6 @@ class Gap11RbacAuthorizationTest {
     private StockTransferService stockTransferService;
 
     @MockitoBean
-    private GoodsReceiptService goodsReceiptService;
-
-    @MockitoBean
-    private PurchaseOrderService purchaseOrderService;
-
-    @MockitoBean
-    private PurchaseRequestService purchaseRequestService;
-
-    @MockitoBean
     private IdempotencyService idempotencyService;
 
     @Test
@@ -120,7 +104,9 @@ class Gap11RbacAuthorizationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errors[0].code").value("UNAUTHORIZED"));
 
-        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders"))
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errors[0].code").value("UNAUTHORIZED"));
 
@@ -131,7 +117,10 @@ class Gap11RbacAuthorizationTest {
         mockMvc.perform(get(ApiPaths.INVENTORY_BASE + "/balances").with(authFor(customer)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errors[0].code").value("FORBIDDEN"));
-        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders").with(authFor(customer)))
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .with(authFor(customer))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"warehouseId\":\"" + WAREHOUSE_1 + "\",\"productVariantId\":\"" + VARIANT_1 + "\",\"quantity\":5}"))
                 .andExpect(status().isForbidden());
 
         AuthenticatedPrincipal superAdmin = new AuthenticatedPrincipal(
@@ -141,7 +130,10 @@ class Gap11RbacAuthorizationTest {
         );
         mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers").with(authFor(superAdmin)))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(get(ApiPaths.PURCHASE_ORDERS_BASE).with(authFor(superAdmin)))
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .with(authFor(superAdmin))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"warehouseId\":\"" + WAREHOUSE_1 + "\",\"productVariantId\":\"" + VARIANT_1 + "\",\"quantity\":5}"))
                 .andExpect(status().isForbidden());
     }
 
@@ -173,7 +165,7 @@ class Gap11RbacAuthorizationTest {
         mockMvc.perform(get(ApiPaths.STOCK_TRANSFERS_BASE).with(authFor(cashier)))
                 .andExpect(status().isOk());
 
-        // Forbidden: costing endpoints now require INVENTORY_COST_VIEW
+        // Forbidden: costing endpoints require INVENTORY_COST_VIEW
         mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers").with(authFor(cashier)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errors[0].code").value("FORBIDDEN"));
@@ -181,46 +173,28 @@ class Gap11RbacAuthorizationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errors[0].code").value("FORBIDDEN"));
 
-        // Forbidden: purchasing & goods receiving endpoints
-        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders").with(authFor(cashier)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get(ApiPaths.PURCHASE_ORDERS_BASE).with(authFor(cashier)))
+        // Forbidden: direct stock-in requires INVENTORY_STOCK_IN
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .with(authFor(cashier))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"warehouseId\":\"" + WAREHOUSE_1 + "\",\"productVariantId\":\"" + VARIANT_1 + "\",\"quantity\":5}"))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    void warehouseStaffCanReadScopedReceivableOrdersWithoutBroadPurchaseOrderOrOtherWarehouseAccess() throws Exception {
-        when(goodsReceiptService.listReceivableOrders(any(), any(), any(), any(), any()))
-                .thenReturn(PagedResponse.from(Page.empty()));
-        when(goodsReceiptService.getReceivableOrder(any(), eq(PO_W1_ID)))
-                .thenReturn(new ReceivablePurchaseOrderDetailView(
-                        PO_W1_ID,
-                        COMPANY_ID,
-                        "PO-2026-100",
-                        UUID.randomUUID(),
-                        WAREHOUSE_1,
-                        "SUP-01",
-                        "Ethio Imports",
-                        LocalDate.of(2026, 12, 20),
-                        "APPROVED",
-                        "Deliver at Gate B",
-                        List.of(new GoodsReceiptService.ReceivablePurchaseOrderItemView(
-                                UUID.randomUUID(),
-                                UUID.randomUUID(),
-                                "LAP-01",
-                                "SUP-LAP-01",
-                                "ThinkPad",
-                                "16GB",
-                                new BigDecimal("10.0000"),
-                                BigDecimal.ZERO,
-                                new BigDecimal("10.0000"),
-                                BigDecimal.ZERO,
-                                BigDecimal.ZERO,
-                                null
-                        )),
-                        Instant.now()
-                ));
+    void warehouseStaffCanPerformScopedStockInWithoutCostVisibilityWhileManagersCanAccessCosting() throws Exception {
+        MovementView staffMovement = new MovementView(
+                UUID.randomUUID(), COMPANY_ID, WAREHOUSE_1, VARIANT_1, "RECEIPT",
+                new BigDecimal("5.0000"), BigDecimal.ZERO, new BigDecimal("5.0000"),
+                BigDecimal.ZERO, BigDecimal.ZERO, null, null, "ETB",
+                null, null, null, List.of(), "STOCK_IN", null, "STK-100", "Restock",
+                UUID.randomUUID(), "INTERNAL_USER", Instant.now()
+        );
+        when(idempotencyService.execute(eq(COMPANY_ID), eq("INVENTORY_STOCK_IN"), any(), any(), eq(201), eq(MovementView.class), any()))
+                .thenReturn(new IdempotencyResult<>(false, 201, staffMovement));
         when(costingPort.listCostLayers(any(), any(), any(), any(), any()))
+                .thenReturn(PagedResponse.from(Page.empty()));
+        when(costingPort.listCostTransactions(any(), any(), any(), any(), any()))
                 .thenReturn(PagedResponse.from(Page.empty()));
 
         AuthenticatedPrincipal warehouseStaffW1 = new AuthenticatedPrincipal(
@@ -235,7 +209,7 @@ class Gap11RbacAuthorizationTest {
                 Set.of(
                         "WAREHOUSE_VIEW",
                         "PRODUCT_VIEW",
-                        "GOODS_RECEIPT_CREATE",
+                        "INVENTORY_STOCK_IN",
                         "INVENTORY_VIEW",
                         "INVENTORY_ADJUST",
                         "INVENTORY_COUNT",
@@ -246,19 +220,15 @@ class Gap11RbacAuthorizationTest {
                 false
         );
 
-        // Allowed: receivable purchase orders within assigned warehouse W1 (no prices exposed)
-        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders")
-                        .param("warehouseId", WAREHOUSE_1.toString())
-                        .with(authFor(warehouseStaffW1)))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders/" + PO_W1_ID)
-                        .with(authFor(warehouseStaffW1)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.poNumber").value("PO-2026-100"))
-                .andExpect(jsonPath("$.data.unitPrice").doesNotExist())
-                .andExpect(jsonPath("$.data.totalAmount").doesNotExist())
-                .andExpect(jsonPath("$.data.items[0].unitPrice").doesNotExist());
+        // Allowed: direct stock-in within assigned warehouse W1 (cost redacted)
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .with(authFor(warehouseStaffW1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"warehouseId\":\"" + WAREHOUSE_1 + "\",\"productVariantId\":\"" + VARIANT_1 + "\",\"quantity\":5,\"referenceCode\":\"STK-100\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.referenceType").value("STOCK_IN"))
+                .andExpect(jsonPath("$.data.unitCost").doesNotExist())
+                .andExpect(jsonPath("$.data.totalCost").doesNotExist());
 
         // Forbidden: WAREHOUSE_STAFF does not hold INVENTORY_COST_VIEW (even in W1)
         mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers")
@@ -270,13 +240,14 @@ class Gap11RbacAuthorizationTest {
                         .with(authFor(warehouseStaffW1)))
                 .andExpect(status().isForbidden());
 
-        // Forbidden: other warehouse W2
-        mockMvc.perform(get(ApiPaths.GOODS_RECEIPTS_BASE + "/receivable-orders")
-                        .param("warehouseId", WAREHOUSE_2.toString())
-                        .with(authFor(warehouseStaffW1)))
+        // Forbidden: stock-in to unassigned warehouse W2
+        mockMvc.perform(post(ApiPaths.INVENTORY_BASE + "/stock-in")
+                        .with(authFor(warehouseStaffW1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"warehouseId\":\"" + WAREHOUSE_2 + "\",\"productVariantId\":\"" + VARIANT_1 + "\",\"quantity\":5}"))
                 .andExpect(status().isForbidden());
 
-        // Branch/Warehouse Manager W1 holds INVENTORY_COST_VIEW within assigned warehouse W1, denied on W2
+        // Branch/Warehouse Manager W1 holds INVENTORY_COST_VIEW + INVENTORY_STOCK_IN within W1, denied on W2
         AuthenticatedPrincipal managerW1 = new AuthenticatedPrincipal(
                 UUID.randomUUID(),
                 "mgr-w1@acme.et",
@@ -286,7 +257,7 @@ class Gap11RbacAuthorizationTest {
                 COMPANY_ID,
                 UUID.randomUUID(),
                 Set.of("BRANCH_WAREHOUSE_MANAGER"),
-                Set.of("PURCHASE_ORDER_VIEW", "GOODS_RECEIPT_CREATE", "INVENTORY_VIEW", "INVENTORY_COST_VIEW"),
+                Set.of("INVENTORY_STOCK_IN", "INVENTORY_VIEW", "INVENTORY_COST_VIEW"),
                 Set.of(BRANCH_ID),
                 Set.of(WAREHOUSE_1),
                 false
@@ -302,17 +273,6 @@ class Gap11RbacAuthorizationTest {
         mockMvc.perform(get(ApiPaths.COSTING_BASE + "/layers")
                         .param("warehouseId", WAREHOUSE_2.toString())
                         .with(authFor(managerW1)))
-                .andExpect(status().isForbidden());
-
-        // Forbidden: general POs, PO commercial creation/approval, and Purchase Requests remain denied
-        mockMvc.perform(get(ApiPaths.PURCHASE_ORDERS_BASE).with(authFor(warehouseStaffW1)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get(ApiPaths.PURCHASE_ORDERS_BASE + "/" + PO_W1_ID).with(authFor(warehouseStaffW1)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get(ApiPaths.PURCHASE_REQUESTS_BASE).with(authFor(warehouseStaffW1)))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(post(ApiPaths.PURCHASE_ORDERS_BASE + "/" + PO_W1_ID + "/approve")
-                        .with(authFor(warehouseStaffW1)))
                 .andExpect(status().isForbidden());
     }
 

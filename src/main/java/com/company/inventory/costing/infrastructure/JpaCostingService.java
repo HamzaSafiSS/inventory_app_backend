@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -199,10 +200,24 @@ class JpaCostingService implements CostingPort {
     @Transactional(readOnly = true)
     public Optional<BigDecimal> findLatestUnitCost(UUID companyId, UUID warehouseId, UUID productVariantId) {
         tenantContextPort.applyTransactionTenantContext(companyId);
-        return layerRepository
-                .findTopByCompanyIdAndWarehouseIdAndProductVariantIdOrderByReceivedAtDescCreatedAtDesc(
-                        companyId, warehouseId, productVariantId)
-                .map(FifoCostLayerEntity::getUnitCost);
+        Optional<FifoCostLayerEntity> layerOpt = layerRepository
+                .findTopByCompanyIdAndWarehouseIdAndProductVariantIdAndStatusInOrderByReceivedAtDescCreatedAtDesc(
+                        companyId,
+                        warehouseId,
+                        productVariantId,
+                        Set.of(CostLayerStatus.ACTIVE, CostLayerStatus.DEPLETED)
+                );
+        if (layerOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        FifoCostLayerEntity layer = layerOpt.get();
+        if (!MoneyConstants.DEFAULT_CURRENCY_CODE.equalsIgnoreCase(layer.getCurrency())) {
+            throw new BusinessRuleException(
+                    "CURRENCY_MISMATCH",
+                    "Historical FIFO cost layer currency " + layer.getCurrency() + " does not match required ETB currency"
+            );
+        }
+        return Optional.of(layer.getUnitCost());
     }
 
     @Override

@@ -232,7 +232,7 @@ class Phase13ReturnsIT {
         UUID saleLayerId = transactionTemplate.execute(status -> {
             setCompanyContext();
             return jdbcTemplate.queryForObject(
-                    "SELECT id FROM fifo_cost_layers WHERE company_id = ? AND product_variant_id = ? AND source_type = 'GOODS_RECEIPT' ORDER BY created_at ASC LIMIT 1",
+                    "SELECT id FROM fifo_cost_layers WHERE company_id = ? AND product_variant_id = ? AND source_type = 'STOCK_IN' ORDER BY created_at ASC LIMIT 1",
                     UUID.class, companyAId, variantId);
         });
         assertThat(returnedLayerOrigin).isEqualTo(saleLayerId);
@@ -680,9 +680,9 @@ class Phase13ReturnsIT {
 
     private void receiveDirect(UUID warehouseId, UUID variantId, BigDecimal qty, BigDecimal unitCost) {
         inventoryOperationsPort.receiveStock(new ReceiveStockCommand(
-                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "GOODS_RECEIPT",
-                null, null, null, List.of(), "GOODS_RECEIPT", null,
-                "GRN-P13-SEED", "Seed stock", null, "SYSTEM", "127.0.0.1"
+                companyAId, warehouseId, variantId, qty, unitCost, "ETB", "STOCK_IN",
+                null, null, null, List.of(), "STOCK_IN", null,
+                "STK-P13-SEED", "Seed stock", null, "SYSTEM", "127.0.0.1"
         ));
     }
 

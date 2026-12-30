@@ -1,3 +1,4 @@
+
 package com.company.inventory;
 
 import com.company.inventory.background.application.BackgroundJobRequest;
@@ -818,9 +819,6 @@ class Phase14NotificationsIT {
     void recurringMaintenanceJobsAndOperationalAlertsExecuteSafely() {
         processBackgroundJobsUntilIdle();
         jdbcTemplate.update("DELETE FROM scheduler_locks");
-        platformUpdate(
-                "UPDATE background_jobs SET idempotency_key = NULL "
-                        + "WHERE company_id IS NULL AND idempotency_key LIKE 'RECURRING_%'");
 
         // Prepare an expired idempotency record beyond the retention grace window.
         UUID expiredIdempotencyId = UUID.randomUUID();
